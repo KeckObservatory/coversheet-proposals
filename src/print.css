@@ -1,0 +1,37 @@
+/* "Print" on the review step: the browser's "Save as PDF" then gives a clean cover sheet. */
+.print-only {
+    display: none;
+}
+
+@media print {
+    @page {
+        margin: 12mm;
+    }
+    body {
+        background: #fff !important;
+    }
+    .no-print {
+        display: none !important;
+    }
+    .print-only {
+        display: block;
+    }
+    /* Paper and table backgrounds print white; headers keep a light grey. */
+    .print-area,
+    .print-area .MuiPaper-root {
+        background: #fff !important;
+        box-shadow: none !important;
+    }
+    .print-area .MuiTableCell-head {
+        background: #ddd !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    .print-area section {
+        break-inside: avoid;
+    }
+    .print-area .pax-cell {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+}
