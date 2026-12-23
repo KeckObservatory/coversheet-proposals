@@ -107,12 +107,19 @@ concatenation, and table or column names put into f-strings must come from a fix
    `get_obsid_from_cookie()`, which reads the **base64-encoded, unencrypted** `observer` cookie and
    can be forged. For every write route use `get_observer_id()` (AES-encrypted `keckID` cookie)
    and return `NOT_AUTHENTICATED` if it is missing.
-3. **Add an edit-permission helper** in `proposals_functions.py`:
-   `can_edit_cover_sheet(db, obsid, semid) -> (bool, reason)`. It is true when the caller is the
-   submitter, the PI, Keck staff (`is_keck_staff_email`) or a coversheet admin (`gAdminIds` in the
-   PHP config), **and** the sheet is a draft, **and** its semester has not started, **and** it is
-   not old format. Do not reuse `is_authorized_for_program()`: it also lets in COIs and scheduled
-   observers, which is fine for reading but too much for editing.
+3. **Add permission helpers** in `proposals_functions.py`. Two roles, checked against the
+   coversheet's own rows:
+   - **Contributors**: the submitter (`ProgramInformation.SubmitterId`), the PI and every COI
+     (`ContactInformation` rows of this KTN with `Type='PI'`/`'COI'`, `DelFlag=0`, by `ObsId`).
+     They may read, list and edit the sheet.
+   - **Owners**: the submitter and the PI. They may also submit, set back to draft and delete.
+
+   `can_edit_cover_sheet(db, obsid, semid) -> (bool, reason)` is true when the caller is a
+   contributor, Keck staff (`is_keck_staff_email`) or a coversheet admin (`gAdminIds` in the PHP
+   config), **and** the sheet is a draft, **and** its semester has not started, **and** it is not
+   old format. `is_cover_sheet_owner(db, obsid, semid)` gates `submitCoverSheet` and
+   `deleteCoverSheet`. Do not reuse `is_authorized_for_program()`: it also lets in scheduled
+   observers, who are not on the coversheet.
 4. **POST bodies are JSON.** `__init__` already calls `request.json.get("hash")` on every POST, so
    the client must send `Content-Type: application/json`, or the call fails before reaching the
    route.
@@ -138,7 +145,7 @@ straight away, unfinished drafts would otherwise appear wherever `ProgramInforma
 - Add `proposals.hide_drafts: true` to `config.live.ini`.
 - Add one SQL-fragment helper in `proposals_functions.py`, e.g. `stage_filter(alias="p")`. It
   returns `" and p.Stage='submitted'"` when `hide_drafts` is on and `""` when it is off. Use it in
-  every reader *except* the coversheet's own routes and `getProgramIDs?type=coversheet`: the owner
+  every reader *except* the coversheet's own routes and `getProgramIDs?type=coversheet`: contributors
   must always see their own drafts.
 - The PHP TACTools query the database directly. Until phase 2 replaces them, they need the same
   `Stage` condition added by hand (or a `proposals.SubmittedProgramInformation` view to read from).
@@ -146,9 +153,6 @@ straight away, unfinished drafts would otherwise appear wherever `ProgramInforma
   `deleteCoverSheet` (a soft delete).
 
 ### 3.3 New routes
-
-All paths are under `/api/proposals/`. Route names use `CoverSheet` (capital S) to match the
-existing `getCoverSheetInfo`. Your list mixes `Coversheet` and `CoverSheet`, so I picked one.
 
 #### `GET getSemesterConfig?semester=2027A`
 Returns the semester definition that replaces the PHP parameter file. With no `semester`, returns
@@ -159,7 +163,7 @@ the semester currently open for proposals (`getNewestSemester` / `previous_obs_s
   "deadlines": { "ALL": "2026-10-01" },
   "allocInsts": { "CIT": "C", "UCB": "U", "UH": "H", "NASA": "N", "Keck": "K", "...": "..." },
   "instruments": { "HIRESr": "Hr", "KPF": "KPF", "KPF-CC": "KCC", "...": "..." },
-  "telescopes": { "k1": ["HIRESr", "..."], "k2": ["DEIMOS", "..."], "subaru": ["FOCAS", "..."] },
+  "telescopes": { "k1": ["HIRESr", "..."], "k2": ["DEIMOS", "..."] },
   "twilightInstruments": ["NIRC2-NGS", "OSIRIS-NGS"],
   "moonPeriods": [ { "phase": "D", "dates": "1-10 Feb", "lstMidnight": "08:45" } ],
   "programTypes": ["Classical", "Cadence", "Specific", "ToO", "Engineering"],
@@ -210,7 +214,8 @@ Everything needed to draw the stepper and the review page, in one call:
   "targets": [ { "ID": 9, "Target": "M31", "RA": "...", "DECL": "...", "Epoch": "2000", "Priority": 1 } ],
   "history": [ { "Status": "created", "ModificationTime": "...", "SubmitterID": 1234 } ] }
 ```
-Readers: anyone allowed by `can_edit_cover_sheet` ignoring stage and date, plus COIs (read-only).
+Readers: anyone allowed by `can_edit_cover_sheet` ignoring stage and date (contributors, staff,
+admins). `permissions.canChangeStage` and `canDelete` are true only for owners (3.1).
 Phase 2 will reuse this route for the TAC and add a `tac` block (latest `*_TAC` rows).
 
 #### `POST updateContactInformation` — body `{semid, type: "PI"|"COI", contacts: [...]}`
@@ -250,6 +255,7 @@ Step 6, kept separate from `updateProgramDetails`. Classical and Cadence only. C
 only Classical instrument is KPF-CC.
 
 #### `POST submitCoverSheet` — body `{semid, stage: "submitted"|"draft"}`
+Owners only (submitter or PI, 3.1); COIs can edit but not submit or reopen.
 - `submitted`: run every validator again, and return `INCOMPLETE` with a list of missing pieces if
   any fail. Then set `Stage`, `SubmitTime`, write a `Status` row and send the archive email (3.6).
 - `draft`: allowed only before the semester starts. Write a `Status` row.
@@ -284,14 +290,14 @@ the PHP heuristics. `ToOInformation` has no `DelFlag`: upsert the single `Type='
 |---|---|
 | `GET schedule/getObserverInfo?last=` | **Exists.** Use it for PI/COI last-name lookup. External callers get `Id, FirstName, LastName, Affiliation, AllocInst`, which is enough to pick someone, because the server fills in the rest. |
 | `GET schedule/getSemester?date=yyyy-mm-dd` | **Exists.** Used by the UI to show the lock. The API checks the lock itself with `get_semester()`. |
-| `GET proposals/getProgramIDs?type=coversheet&semester=` | **Exists.** "My coversheets" list for the landing page. Add `Stage` to its output. Without `semester` it returns the user's coversheets from every semester, which is the source list for "Copy a past coversheet" in step 1. |
+| `GET proposals/getProgramIDs?type=coversheet&semester=` | **Exists.** "My coversheets" list for the landing page: every coversheet the caller is a contributor on (submitter, PI or COI, 3.1). Check that it includes COI sheets, and add `Stage` to its output. Without `semester` it returns the user's coversheets from every semester, which is the source list for "Copy a past coversheet" in step 1. |
 | `GET proposals/getInstrumentAvailability?semester=&instrument=` | **New.** Reads `proposals.InstrumentUnavailable` and returns, per moon period, whether the instrument is available, for the Classical PAX grid. |
 | `POST proposals/copyCoverSheet {semid, semester, allocinst?}` → `{semid}` | **New, phase 1.** Port of `createCopy()`, details below. |
 | `rename_cover_sheet(db, old, new)` (function in `proposals_functions.py`, not a route) | **New.** Used by `updateAllocInst`. Changes the KTN in **every** table that has one, inside one transaction: `ProgramInformation, ContactInformation, Status, TargetList, DatesToAvoid, ClassicalInformation, CadenceInformation, SpecificInformation, SpecificNight, ToOInformation, EngineeringInformation, EngineeringAddition` (the PHP misses the last three and `DatesToAvoid`). Writes `Status 'was <old>'`. Refuses if any `*_TAC` row exists for the old KTN. |
 | `GET proposals/getCoverSheetPDF?semid=` | **New, needed only if the email keeps its PDF attachment** (3.6). |
 
 #### `copyCoverSheet` details
-- **Source**: any coversheet the caller may read (submitter, PI, or admin), from any semester,
+- **Source**: any coversheet the caller may read (submitter, PI, COI or admin), from any semester,
   draft or submitted. `DelFlag=1` sources are refused.
 - **Target**: `semester` must be open and not started. `allocinst` defaults to the source's. The
   engineering flag comes from the source's type, and only Keck staff may copy an Engineering sheet.
@@ -418,6 +424,7 @@ src/
 
 | Topic | Decision |
 |---|---|
+| Who may edit | Everyone on the coversheet: submitter, PI and COIs. Only the submitter and PI may submit, set back to draft or delete (3.1). |
 | Semester config | Its own route, `getSemesterConfig?semester=`. |
 | Engineering | Asked in step 1 (Keck staff only), which fixes the `E` semid. The program type can't move a sheet in or out of Engineering. |
 | AllocInst | Can be changed after step 1 with `updateAllocInst`, which renames the semid (same number, new letter). |
