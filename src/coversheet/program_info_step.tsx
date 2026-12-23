@@ -103,7 +103,7 @@ export function ProgramInfoStep({ cfg, sheet, onSaved }: Props) {
                         disabled={disabled}
                         inputProps={{ min: 0, step: 0.5 }}
                         size="small"
-                        sx={{ width: 280 }}
+                        sx={{ width: 300 }}
                     />
                     <TextField
                         label="Proprietary period (months)"

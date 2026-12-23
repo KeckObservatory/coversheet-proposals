@@ -7,9 +7,11 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { ClassicalDetails, get_instrument_availability, PAX } from '../../api/proposals_api.ts';
-import { BLOCKS, emptyAvoidDate, emptyClassicalInstrument, instrumentOptions, NIGHT_PORTIONS, nightsLabel, PAX_VALUES, updateAt, removeAt, moonColor } from '../coversheet_utils.ts';
+import { ClassicalDetails, get_instrument_availability, MoonPeriod, PAX } from '../../api/proposals_api.ts';
+import { keckColors } from '../../theme.tsx';import { BLOCKS, emptyAvoidDate, emptyClassicalInstrument, instrumentOptions, NIGHT_PORTIONS, nightsLabel, PAX_VALUES, updateAt, removeAt, moonColor } from '../coversheet_utils.ts';
 import { DateField, SectionTitle, SelectField } from '../form_parts.tsx';
 import { AddButton, FormProps, RemoveButton } from './rows.tsx';
 
@@ -54,7 +56,8 @@ export function ClassicalForm({ cfg, value, onChange, disabled }: FormProps<Clas
             <AddButton disabled={disabled} label="Add instrument" onClick={() => setRows([...rows, emptyClassicalInstrument(cfg)])} />
 
             <SectionTitle>Scheduling preferences (P/A/X)</SectionTitle>
-            <Typography variant="body2">P = preferred, A = acceptable, X = cannot observe. Red cells are periods when the instrument is not available.</Typography>
+            <Typography variant="body2">P = preferred, A = acceptable, X = cannot observe.</Typography>
+            <MoonLegend />
             <PaxGrid cfg={cfg} value={value} onChange={onChange} disabled={disabled} />
 
             <SectionTitle>Dates to avoid</SectionTitle>
@@ -70,6 +73,27 @@ export function ClassicalForm({ cfg, value, onChange, disabled }: FormProps<Clas
                 ))}
             </Stack>
             <AddButton disabled={disabled} label="Add dates to avoid" onClick={() => onChange({ ...value, avoidDates: [...value.avoidDates, emptyAvoidDate()] })} />
+        </Box>
+    )
+}
+
+// Key to the P/A/X table colours, as on the PHP page.
+const MOON_LEGEND: [phase: string, text: string][] = [
+    ['B', 'Bright B (<32% of night without moon, including full moon)'],
+    ['G', 'Grey DE = dark early, DL = dark late (between 32-68% of night without moon)'],
+    ['D', 'Dark D (>68% of night without moon, including new moon)'],
+]
+
+function MoonLegend() {
+    return (
+        <Box sx={{ display: 'inline-block', border: '1px solid #888', mt: 1, fontSize: 13 }}>
+            <Typography variant="body2" sx={{ fontWeight: 700, px: 1, py: '2px' }}>Color indications are as follows:</Typography>
+            {MOON_LEGEND.map(([phase, text]) => (
+                <Box key={phase} sx={{ bgcolor: moonColor(phase), px: 1, py: '2px', borderTop: '1px solid #888' }}>{text}</Box>
+            ))}
+            <Box sx={{ px: 1, py: '2px', borderTop: '1px solid #888', color: '#c00', bgcolor: '#fff' }}>
+                Red background indicates instrument may not be available
+            </Box>
         </Box>
     )
 }
@@ -102,55 +126,100 @@ export function PaxGrid({ cfg, value, onChange, disabled }: FormProps<ClassicalD
         const next = cols.map((c, i) => (i === col ? { ...c, PAX: cfg.moonPeriods.map(() => pax) } : c))
         onChange({ ...value, instruments: next })
     }
+    // TODO: pick one layout and drop the toggle; both are kept for now so they can be compared.
+    const [layout, setLayout] = useState<'vertical' | 'horizontal'>('vertical')
+    // Horizontal puts 25 dropdowns in a row; compact ones keep the table inside the page width.
+    const compact = layout === 'horizontal'
+
+    const instrumentHeader = (i: number) => (
+        <>
+            {cols[i].Instrument || `Instrument ${i + 1}`}<br />{nightsLabel(cols[i].Total)}
+            {!disabled && (
+                <Stack direction="row" justifyContent="center" alignItems="center" spacing={0.5} className="no-print">
+                    <Typography variant="caption">set all:</Typography>
+                    {(['P', 'A', 'X'] as PAX[]).map((p) => (
+                        <Button key={p} size="small" variant="outlined" sx={{ minWidth: 26, p: 0 }} onClick={() => fillColumn(i, p)} title={`Set every period to ${p}`}>{p}</Button>
+                    ))}
+                </Stack>
+            )}
+        </>
+    )
+    const paxCell = (col: number, period: number) => {
+        const c = cols[col]
+        const unavailable = availability[c.Instrument]?.[period] === false
+        return (
+            <TableCell key={`${col}-${period}`} align="center" className="pax-cell" sx={{ bgcolor: unavailable ? UNAVAILABLE : '#fff', p: '2px' }}>
+                <SelectField
+                    label=""
+                    value={c.PAX[period] ?? '-'}
+                    options={PAX_VALUES.map((p) => ({ value: p, label: p }))}
+                    onChange={(p) => setPax(col, period, p)}
+                    disabled={disabled}
+                    minWidth={compact ? 36 : 56}
+                    compact={compact}
+                />
+            </TableCell>
+        )
+    }
+
+    // Horizontal: moon periods across, instruments down. The instrument column stays put while
+    // the 25 periods scroll sideways.
+    const sticky = { position: 'sticky', left: 0, zIndex: 1 } as const
+    const periodHeaderRow = (title: string, text: (m: MoonPeriod) => string) => (
+        <TableRow>
+            <TableCell sx={{ ...sticky, whiteSpace: 'nowrap' }}>{title}</TableCell>
+            {cfg.moonPeriods.map((m, p) => (
+                <TableCell key={p} align="center" className="pax-cell" sx={{ bgcolor: moonColor(m.phase), fontSize: 11, lineHeight: 1.2, p: '2px' }}>{text(m)}</TableCell>
+            ))}
+        </TableRow>
+    )
 
     return (
-        <Box sx={{ overflowX: 'auto', mt: 1 }}>
-            <Table size="small" sx={{ width: 'auto' }}>
-                <TableHead>
-                    <TableRow>
-                        <TableCell>Moon</TableCell>
-                        <TableCell>Dates</TableCell>
-                        <TableCell>LST @ midnight</TableCell>
-                        {cols.map((c, i) => (
-                            <TableCell key={i} align="center">
-                                {c.Instrument || `Instrument ${i + 1}`}<br />{nightsLabel(c.Total)}
-                                {!disabled && (
-                                    <Stack direction="row" justifyContent="center" alignItems="center" spacing={0.5} className="no-print">
-                                        <Typography variant="caption">set all:</Typography>
-                                        {(['P', 'A', 'X'] as PAX[]).map((p) => (
-                                            <Button key={p} size="small" variant="outlined" sx={{ minWidth: 26, p: 0 }} onClick={() => fillColumn(i, p)} title={`Set every period to ${p}`}>{p}</Button>
-                                        ))}
-                                    </Stack>
-                                )}
-                            </TableCell>
-                        ))}
-                    </TableRow>
-                </TableHead>
-                <TableBody>
-                    {cfg.moonPeriods.map((m, period) => (
-                        <TableRow key={period}>
-                            <TableCell className="pax-cell" sx={{ bgcolor: moonColor(m.phase) }}>{m.phase}</TableCell>
-                            <TableCell className="pax-cell" sx={{ bgcolor: moonColor(m.phase), whiteSpace: 'nowrap' }}>{m.dates}</TableCell>
-                            <TableCell className="pax-cell" align="center" sx={{ bgcolor: moonColor(m.phase) }}>{m.lstMidnight}</TableCell>
-                            {cols.map((c, col) => {
-                                const unavailable = availability[c.Instrument]?.[period] === false
-                                return (
-                                    <TableCell key={col} align="center" className="pax-cell" sx={{ bgcolor: unavailable ? UNAVAILABLE : '#fff', p: '2px' }}>
-                                        <SelectField
-                                            label=""
-                                            value={c.PAX[period] ?? '-'}
-                                            options={PAX_VALUES.map((p) => ({ value: p, label: p }))}
-                                            onChange={(p) => setPax(col, period, p)}
-                                            disabled={disabled}
-                                            minWidth={56}
-                                        />
-                                    </TableCell>
-                                )
-                            })}
-                        </TableRow>
-                    ))}
-                </TableBody>
-            </Table>
+        <Box sx={{ mt: 1 }}>
+            <ToggleButtonGroup size="small" exclusive value={layout} onChange={(_, v) => v && setLayout(v)} className="no-print" sx={{ mb: 1 }}>
+                <ToggleButton value="vertical">Vertical</ToggleButton>
+                <ToggleButton value="horizontal">Horizontal</ToggleButton>
+            </ToggleButtonGroup>
+            <Box sx={{ overflowX: 'auto' }}>
+                {layout === 'vertical' ? (
+                    <Table size="small" sx={{ width: 'auto' }}>
+                        <TableHead>
+                            <TableRow>
+                                <TableCell>Moon</TableCell>
+                                <TableCell>Dates</TableCell>
+                                <TableCell>LST @ midnight</TableCell>
+                                {cols.map((_, i) => <TableCell key={i} align="center">{instrumentHeader(i)}</TableCell>)}
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {cfg.moonPeriods.map((m, period) => (
+                                <TableRow key={period}>
+                                    <TableCell className="pax-cell" sx={{ bgcolor: moonColor(m.phase) }}>{m.phase}</TableCell>
+                                    <TableCell className="pax-cell" sx={{ bgcolor: moonColor(m.phase), whiteSpace: 'nowrap' }}>{m.dates}</TableCell>
+                                    <TableCell className="pax-cell" align="center" sx={{ bgcolor: moonColor(m.phase) }}>{m.lstMidnight}</TableCell>
+                                    {cols.map((_, col) => paxCell(col, period))}
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                ) : (
+                    <Table size="small" sx={{ width: 'auto' }}>
+                        <TableHead>
+                            {periodHeaderRow('Moon', (m) => m.phase)}
+                            {periodHeaderRow('Dates', (m) => m.dates)}
+                            {periodHeaderRow('LST @ midnight', (m) => m.lstMidnight)}
+                        </TableHead>
+                        <TableBody>
+                            {cols.map((_, col) => (
+                                <TableRow key={col}>
+                                    <TableCell align="center" sx={{ ...sticky, bgcolor: keckColors.tableHeader, fontWeight: 700, minWidth: 140 }}>{instrumentHeader(col)}</TableCell>
+                                    {cfg.moonPeriods.map((_, period) => paxCell(col, period))}
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                )}
+            </Box>
         </Box>
     )
 }

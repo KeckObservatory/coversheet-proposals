@@ -53,10 +53,15 @@ const checkResponse = async <T,>(res: Response, url: string): Promise<T> => {
 
 // Every call goes through here, so the mock backend can stand in for the whole API.
 export const apiRequest = async <T,>(method: Method, url: string, params: Params = {}, body?: unknown): Promise<T> => {
-    if (config.mock_api) {
+    if (config.mock_api || config.mock_routes.includes(`${method} ${url}`)) {
         const { mockRequest } = await import('./mock_api.tsx')
         return mockRequest<T>(method, url, params, body)
     }
+    return serverRequest<T>(method, url, params, body)
+}
+
+// Always goes to the real server, even in mock mode.
+export const serverRequest = async <T,>(method: Method, url: string, params: Params = {}, body?: unknown): Promise<T> => {
     // The login cookie identifies the user, so it has to go with every request.
     const init: RequestInit = { method, credentials: 'include' }
     if (body !== undefined) {
@@ -88,7 +93,8 @@ export interface UserInfo {
     status: string, // "GOOD" when the cookie is valid
 }
 
-export const get_user_info = (): Promise<UserInfo> => get(config.userinfo_url)
+// Never mocked: the login cookie is real even when the Proposals routes are not.
+export const get_user_info = (): Promise<UserInfo> => serverRequest('GET', config.userinfo_url)
 
 // schedule/getObserverInfo?last= matches LastName by prefix. External callers get these columns
 // only (no Email): the API fills in contact details from the observers table when saving.

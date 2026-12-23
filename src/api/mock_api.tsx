@@ -38,11 +38,10 @@ const SEMESTER_2027A: SemesterConfig = {
     semester: '2027A', previousSemester: '2026B', open: true, startDate: '2027-02-01', endDate: '2027-07-31',
     deadlines: { ALL: '2026-10-01' },
     allocInsts: { CIT: 'C', UCB: 'U', UCD: 'U', UCI: 'U', UCLA: 'U', UCR: 'U', UCSC: 'U', UCSB: 'U', UCSD: 'U', 'UC-lbnl': 'U', 'UC-llnl': 'U', UCM: 'U', UH: 'H', NASA: 'N', 'JWST-Joint': 'J', Keck: 'K', Subaru: 'S', Swinburne: 'W', 'Yale(CIT)': 'Y', 'ANU-AAL': 'Z', Northwestern: 'O', 'Notre Dame': 'D', NOIRLab: 'R' },
-    instruments: { HIRESr: 'Hr', HIRESb: 'Hb', KPF: 'KPF', 'KPF-CC': 'KCC', 'LRIS-ADC': 'LA', 'LRISp-ADC': 'LpA', MOSFIRE: 'M', 'OSIRIS-NGS': 'O', 'OSIRIS-LGS': 'OL', DEIMOS: 'D', KCWI: 'K', NIRSPEC: 'NS', 'NIRC2-NGS': 'N2', 'NIRC2-LGS': 'N2L', 'SCALES-NGS': 'SL', 'SCALES-LGS': 'SL', FOCAS: 'FS', HDS: 'HS' },
+    instruments: { HIRESr: 'Hr', HIRESb: 'Hb', KPF: 'KPF', 'KPF-CC': 'KCC', 'LRIS-ADC': 'LA', 'LRISp-ADC': 'LpA', MOSFIRE: 'M', 'OSIRIS-NGS': 'O', 'OSIRIS-LGS': 'OL', DEIMOS: 'D', KCWI: 'K', NIRSPEC: 'NS', 'NIRC2-NGS': 'N2', 'NIRC2-LGS': 'N2L', 'SCALES-NGS': 'SL', 'SCALES-LGS': 'SL' },
     telescopes: {
         k1: ['HIRESr', 'HIRESb', 'KPF', 'KPF-CC', 'LRIS-ADC', 'LRISp-ADC', 'MOSFIRE', 'OSIRIS-NGS', 'OSIRIS-LGS'],
         k2: ['DEIMOS', 'KCWI', 'NIRSPEC', 'NIRC2-NGS', 'NIRC2-LGS', 'SCALES-NGS', 'SCALES-LGS'],
-        subaru: ['FOCAS', 'HDS'],
     },
     twilightInstruments: ['NIRC2-NGS', 'OSIRIS-NGS'],
     moonPeriods: MOON_PHASE.map((phase, i) => ({ phase, dates: MOON_EPH[i], lstMidnight: LST[i] })),
@@ -57,6 +56,16 @@ const SEMESTER_2026B: SemesterConfig = {
     startDate: '2026-08-01', endDate: '2027-01-31', deadlines: { ALL: '2026-04-01' },
 }
 const SEMESTERS: Record<string, SemesterConfig> = { '2027A': SEMESTER_2027A, '2026B': SEMESTER_2026B }
+
+// The real userinfo is always fetched from the server; this makes the mock act as that user.
+// Call it before the first mock request, so a fresh database is seeded with this user's sheet.
+export const setMockUser = (info: UserInfo) => {
+    Object.assign(USER, info)
+    OBSERVERS[0] = {
+        Id: info.Id, FirstName: info.FirstName, LastName: info.LastName, Affiliation: info.Affiliation, AllocInst: info.AllocInst,
+        Title: info.Title ?? '', Category: info.Category ?? '', Email: info.Email,
+    }
+}
 
 interface StoredSheet {
     semid: string,
@@ -129,12 +138,19 @@ const semesterOf = (semid: string) => semid.split('_')[0]
 const isEngineering = (semid: string) => semidLetter(semid) === 'E'
 const semesterStarted = (semester: string) => getSemester(hstToday()) >= semester
 
-const isOwner = (s: StoredSheet) => s.programInformation.SubmitterId === USER.Id || s.pi?.ObsId === USER.Id
+const isSubmitter = (s: StoredSheet) => s.programInformation.SubmitterId === USER.Id
+const isPi = (s: StoredSheet) => s.pi?.ObsId === USER.Id
+const isCoi = (s: StoredSheet) => s.cois.some((c) => c.ObsId === USER.Id)
+
+// Contributors (submitter, PI, COIs) may read, list and edit the sheet.
+const isContributor = (s: StoredSheet) => isSubmitter(s) || isPi(s) || isCoi(s)
+// Owners (submitter, PI) may also submit, set back to draft and delete.
+const isOwner = (s: StoredSheet) => isSubmitter(s) || isPi(s)
 
 const lockReason = (s: StoredSheet): string | null => {
     if (parseInt(semesterOf(s.semid).slice(0, 4), 10) < 2021) return 'OLD_FORMAT'
     if (semesterStarted(semesterOf(s.semid))) return 'SEMESTER_STARTED'
-    if (!isOwner(s)) return 'NOT_AUTHORIZED'
+    if (!isContributor(s)) return 'NOT_AUTHORIZED'
     if (s.stage === 'submitted') return 'SUBMITTED'
     return null
 }
@@ -142,7 +158,7 @@ const lockReason = (s: StoredSheet): string | null => {
 const getSheet = (db: Db, semid: unknown): StoredSheet => {
     const s = typeof semid === 'string' ? db.sheets[semid] : undefined
     if (!s || s.delFlag) throw new ApiError('SEMID_NOT_FOUND', String(semid))
-    if (!isOwner(s) && !s.cois.some((c) => c.ObsId === USER.Id)) throw new ApiError('NOT_AUTHORIZED')
+    if (!isContributor(s)) throw new ApiError('NOT_AUTHORIZED')
     return s
 }
 
@@ -189,8 +205,6 @@ const cfgFor = (semester: string): SemesterConfig => {
 }
 
 const handlers: Record<string, (params: Params, body: Record<string, unknown>) => unknown> = {
-    'GET /api/observing/userinfo': () => USER,
-
     'GET /api/schedule/getObserverInfo': (params) => {
         const last = String(params.last ?? '').toLowerCase()
         return OBSERVERS.filter((o) => o.LastName.toLowerCase().startsWith(last))
@@ -204,7 +218,7 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
     'GET /api/proposals/getProgramIDs': (params) => {
         const db = load()
         const programs: CoverSheetSummary[] = Object.values(db.sheets)
-            .filter((s) => !s.delFlag && isOwner(s))
+            .filter((s) => !s.delFlag && isContributor(s))
             .filter((s) => !params.semester || semesterOf(s.semid) === params.semester)
             .sort((a, b) => b.semid.localeCompare(a.semid))
             .map((s) => ({
@@ -385,7 +399,7 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const db = load()
         const s = getSheet(db, body.semid)
         const stage = body.stage as Stage
-        if (!isOwner(s)) throw new ApiError('NOT_AUTHORIZED')
+        if (!isOwner(s)) throw new ApiError('NOT_AUTHORIZED', 'only the submitter or the PI may submit or reopen a cover sheet')
         if (semesterStarted(semesterOf(s.semid))) throw new ApiError('NOT_EDITABLE', 'SEMESTER_STARTED')
         if (stage === 'submitted') {
             const missing = Object.entries(s.saved)

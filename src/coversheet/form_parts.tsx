@@ -65,9 +65,16 @@ interface SelectProps<T extends string | number> {
     error?: boolean,
     minWidth?: number,
     allowEmpty?: boolean,
+    compact?: boolean, // trims the padding, for one-letter values in tight grids
 }
 
-export function SelectField<T extends string | number>({ label, value, options, onChange, disabled, error, minWidth = 140, allowEmpty }: SelectProps<T>) {
+// Shrinks the select's side padding and pulls the arrow in.
+const compactSx = {
+    '& .MuiSelect-select': { pl: '6px', pr: '18px !important' },
+    '& .MuiSelect-icon': { right: 0 },
+}
+
+export function SelectField<T extends string | number>({ label, value, options, onChange, disabled, error, minWidth = 140, allowEmpty, compact }: SelectProps<T>) {
     const opts = options.map((o) => (typeof o === 'object' ? o : { label: String(o), value: o }))
     return (
         <TextField
@@ -81,7 +88,7 @@ export function SelectField<T extends string | number>({ label, value, options, 
                 const match = opts.find((o) => String(o.value) === e.target.value)
                 if (match) onChange(match.value)
             }}
-            sx={{ minWidth, bgcolor: '#fff' }}
+            sx={{ minWidth, bgcolor: '#fff', ...(compact ? compactSx : {}) }}
         >
             {allowEmpty && <MenuItem value=""><em>Select...</em></MenuItem>}
             {opts.map((o) => <MenuItem key={String(o.value)} value={String(o.value)}>{o.label}</MenuItem>)}

@@ -4,10 +4,13 @@ export const config = {
     "proposals_api_url": "/api/proposals",
     "schedule_api_url": "/api/schedule",
     // Returns the observers table row for the user identified by the login cookie.
-    "userinfo_url": "/api/observing/userinfo",
+    "userinfo_url": "/userinfo",
     // `VITE_MOCK_API=1 npm run dev` serves every route from src/api/mock_api.tsx (browser
     // localStorage), so the form can be used before the Proposals API routes exist.
     "mock_api": import.meta.env.VITE_MOCK_API === '1',
+    // Routes served by the mock even when mock_api is off, because the server doesn't have them
+    // yet. Remove an entry once its route is deployed.
+    "mock_routes": ["GET /api/proposals/getSemesterConfig"] as string[],
     "timezone": "Pacific/Honolulu",
     "date_format": "YYYY-MM-DD",
     "logo_url": "./img/wmko.jpg",

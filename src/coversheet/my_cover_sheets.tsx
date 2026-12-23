@@ -42,7 +42,7 @@ export function MyCoverSheets({ onOpen, onNew }: Props) {
                     <Button variant="contained" onClick={onNew} disabled={!cfg?.open}>Start a new cover sheet{cfg ? ` for ${cfg.semester}` : ''}</Button>
                 </Stack>
                 <Typography variant="h6">My cover sheets</Typography>
-                <Typography variant="body2" sx={{ mb: 1 }}>Cover sheets you submitted or are the PI of. Open one to edit it, review it, or copy it to a new semester.</Typography>
+                <Typography variant="body2" sx={{ mb: 1 }}>Cover sheets you submitted, or are the PI or a collaborator on. Open one to edit it, review it, or copy it to a new semester.</Typography>
                 {sheets.length === 0
                     ? <Typography>No cover sheets yet.</Typography>
                     : (

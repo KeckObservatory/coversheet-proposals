@@ -4,10 +4,10 @@ import { ApiError } from '../api/api_root.tsx';
 import { keckColors } from '../theme.tsx';
 
 const LOCK_MESSAGES: Record<string, string> = {
-    SUBMITTED: 'This cover sheet has been submitted and is read only. Set it back to draft on the review step to change it.',
+    SUBMITTED: 'This cover sheet has been submitted and is read only. The submitter or the PI can set it back to draft on the review step to change it.',
     SEMESTER_STARTED: 'The semester has started, so this cover sheet can no longer be changed.',
     OLD_FORMAT: 'Cover sheets from before 2021 use the old contact format and are read only. Copy it to a new semester instead.',
-    NOT_AUTHORIZED: 'Only the submitter or the PI can change this cover sheet.',
+    NOT_AUTHORIZED: 'Only the submitter, the PI or a collaborator (COI) can change this cover sheet.',
 }
 
 export const lockMessage = (reason: string | null): string => (reason ? LOCK_MESSAGES[reason] ?? `This cover sheet is read only (${reason}).` : '')

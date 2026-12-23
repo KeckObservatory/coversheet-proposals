@@ -36,6 +36,11 @@ export const handleTheme = () => {
           root: {
             padding: '5px',
             borderBottom: '1px solid #000',
+            // An outlined field's floating label sits ~9px above its box; without room it runs
+            // into the row border above.
+            '&:has(.MuiInputLabel-root)': {
+              paddingTop: '12px',
+            },
           },
           head: {
             backgroundColor: keckColors.tableHeader,

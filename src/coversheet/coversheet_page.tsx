@@ -10,6 +10,7 @@ import Step from '@mui/material/Step';
 import StepButton from '@mui/material/StepButton';
 import Stepper from '@mui/material/Stepper';
 import Typography from '@mui/material/Typography';
+import EditIcon from '@mui/icons-material/Edit';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { CoverSheet, get_cover_sheet, get_semester_config, SemesterConfig } from '../api/proposals_api.ts';
 import { LoadState } from '../load_state.tsx';
@@ -24,6 +25,24 @@ import { ReviewStep } from './review_step.tsx';
 import { lockMessage, errorMessage, tableBodySx } from './form_utils.ts';
 
 type StepKey = 'start' | 'pi' | 'cois' | 'info' | 'details' | 'targets' | 'review'
+
+// The step being shown. MUI draws a saved step with the same check mark whether or not it is
+// open, so the open one gets its own icon, colour and highlighted label.
+const CURRENT_STEP_COLOR = '#C55A00' // dark orange: stands apart from the blue checks, white icon stays legible
+const CurrentStepIcon = () => (
+    <Box sx={{
+        width: 24, height: 24, borderRadius: '50%', bgcolor: CURRENT_STEP_COLOR, color: '#fff',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 0 0 3px ${CURRENT_STEP_COLOR}55`,
+    }}>
+        <EditIcon sx={{ fontSize: 15 }} />
+    </Box>
+)
+const currentStepSx = {
+    '& .MuiStepLabel-label, & .MuiStepLabel-label.Mui-active, & .MuiStepLabel-label.Mui-completed': {
+        fontWeight: 700,
+        color: CURRENT_STEP_COLOR,
+    },
+}
 
 const STEP_LABELS: Record<StepKey, string> = {
     start: 'Start',
@@ -169,11 +188,21 @@ export function CoverSheetPage({ semid, onOpenSheet, onShowList }: Props) {
                     planning and execution (e.g. ToOs). The full list of Co-Investigators can be given in the final proposal.
                 </Alert>
                 <Stepper nonLinear activeStep={steps.indexOf(activeKey)} alternativeLabel sx={{ my: 2 }}>
-                    {steps.map((key) => (
-                        <Step key={key} completed={isDone(key, sheet)} disabled={!reachable(key)}>
-                            <StepButton onClick={() => setActive(key)}>{STEP_LABELS[key]}</StepButton>
-                        </Step>
-                    ))}
+                    {steps.map((key) => {
+                        const current = key === activeKey
+                        return (
+                            <Step key={key} completed={isDone(key, sheet)} disabled={!reachable(key)}>
+                                <StepButton
+                                    onClick={() => setActive(key)}
+                                    icon={current ? <CurrentStepIcon /> : undefined}
+                                    aria-current={current ? 'step' : undefined}
+                                    sx={current ? currentStepSx : undefined}
+                                >
+                                    {STEP_LABELS[key]}
+                                </StepButton>
+                            </Step>
+                        )
+                    })}
                 </Stepper>
             </Box>
             <Box sx={{ bgcolor: '#fff', p: 2, border: '1px solid #aaa' }}>{content}</Box>
