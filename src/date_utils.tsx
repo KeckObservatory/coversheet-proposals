@@ -37,6 +37,13 @@ export const getSemester = (date: string): string => {
     return month >= 8 ? `${d.year()}B` : `${d.year()}A`
 }
 
+// The semester after the one `date` falls in: 2026B -> 2027A, 2027A -> 2027B.
+export const nextSemester = (date: string): string => {
+    const current = getSemester(date)
+    const year = parseInt(current.slice(0, 4), 10)
+    return current.endsWith('A') ? `${year}B` : `${year + 1}A`
+}
+
 export const daysInRange = (start: Dayjs, numDays: number): Dayjs[] => {
     return Array.from({ length: numDays }, (_, idx) => start.add(idx, 'day'))
 }

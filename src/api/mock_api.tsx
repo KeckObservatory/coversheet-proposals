@@ -7,6 +7,8 @@ import {
     Contact, ContactType, CoverSheet, CoverSheetSummary, ProgramDetails, ProgramInformation,
     SemesterConfig, Stage, StatusEntry, Target,
 } from './proposals_api.ts';
+import { RawSemesterConfig, toSemesterConfig } from './semester_config.ts';
+import { RAW_2026B, RAW_2027A } from './mock_semester_config.ts';
 import { hstToday, getSemester } from '../date_utils.tsx';
 
 const STORAGE_KEY = 'coversheet-mock-db'
@@ -29,33 +31,10 @@ const OBSERVERS: (ObserverInfo & { Title: string, Category: string, Email: strin
     { Id: 9005, FirstName: 'Casey', LastName: 'Tester', Affiliation: 'Swinburne', AllocInst: 'Swinburne', Title: 'Ms.', Category: 'Undergraduate Student', Email: 'ctester@example.edu' },
 ]
 
-// From PILogin/coversheet/config/pcs_param_file_2027A.php
-const MOON_PHASE = ['D', 'G-DL', 'B', 'G-DE', 'D', 'G-DL', 'B', 'G-DE', 'D', 'G-DL', 'B', 'G-DE', 'D', 'G-DL', 'B', 'G-DE', 'D', 'G-DL', 'B', 'G-DE', 'D', 'G-DL', 'B', 'G-DE', 'D']
-const MOON_EPH = ['1-10 Feb', '11-14 Feb', '15-24 Feb', '25-28 Feb', '1-11 Mar', '12-15 Mar', '16-25 Mar', '26-30 Mar', '31 Mar - 9 Apr', '10-13 Apr', '14-24 Apr', '25-29 Apr', '30 Apr - 8 May', '9-13 May', '14-24 May', '25-29 May', '30 May - 7 Jun', '8-12 Jun', '13-23 Jun', '24-29 Jun', '30 Jun - 7 Jul', '8-12 Jul', '13-24 Jul', '25-28 Jul', '29-31 Jul']
-const LST = ['08:45', '09:13', '09:41', '10:08', '10:38', '11:07', '11:35', '12:04', '12:34', '13:02', '13:31', '14:03', '14:30', '14:58', '15:29', '16:01', '16:29', '16:56', '17:28', '18:01', '18:29', '18:54', '19:28', '19:60', '20:13']
-
-const SEMESTER_2027A: SemesterConfig = {
-    semester: '2027A', previousSemester: '2026B', open: true, startDate: '2027-02-01', endDate: '2027-07-31',
-    deadlines: { ALL: '2026-10-01' },
-    allocInsts: { CIT: 'C', UCB: 'U', UCD: 'U', UCI: 'U', UCLA: 'U', UCR: 'U', UCSC: 'U', UCSB: 'U', UCSD: 'U', 'UC-lbnl': 'U', 'UC-llnl': 'U', UCM: 'U', UH: 'H', NASA: 'N', 'JWST-Joint': 'J', Keck: 'K', Subaru: 'S', Swinburne: 'W', 'Yale(CIT)': 'Y', 'ANU-AAL': 'Z', Northwestern: 'O', 'Notre Dame': 'D', NOIRLab: 'R' },
-    instruments: { HIRESr: 'Hr', HIRESb: 'Hb', KPF: 'KPF', 'KPF-CC': 'KCC', 'LRIS-ADC': 'LA', 'LRISp-ADC': 'LpA', MOSFIRE: 'M', 'OSIRIS-NGS': 'O', 'OSIRIS-LGS': 'OL', DEIMOS: 'D', KCWI: 'K', NIRSPEC: 'NS', 'NIRC2-NGS': 'N2', 'NIRC2-LGS': 'N2L', 'SCALES-NGS': 'SL', 'SCALES-LGS': 'SL' },
-    telescopes: {
-        k1: ['HIRESr', 'HIRESb', 'KPF', 'KPF-CC', 'LRIS-ADC', 'LRISp-ADC', 'MOSFIRE', 'OSIRIS-NGS', 'OSIRIS-LGS'],
-        k2: ['DEIMOS', 'KCWI', 'NIRSPEC', 'NIRC2-NGS', 'NIRC2-LGS', 'SCALES-NGS', 'SCALES-LGS'],
-    },
-    twilightInstruments: ['NIRC2-NGS', 'OSIRIS-NGS'],
-    moonPeriods: MOON_PHASE.map((phase, i) => ({ phase, dates: MOON_EPH[i], lstMidnight: LST[i] })),
-    programTypes: ['Classical', 'Cadence', 'Specific', 'ToO', 'Engineering'],
-    defaultProprietaryPeriod: { default: 18, NASA: 12, 'JWST-Joint': 12 },
-    instructionsHtml: '<p>(Mock) Instructions from config/Instructions.html go here.</p>',
-    availabilityHtml: '<p>(Mock) Instrument availability and scheduling notes from config/Availability2027A.html go here.</p>',
-    cadenceExampleHtml: '<p>(Mock) The cadence example from config/CadenceExample.html goes here.</p>',
-}
-const SEMESTER_2026B: SemesterConfig = {
-    ...SEMESTER_2027A, semester: '2026B', previousSemester: '2026A', open: false,
-    startDate: '2026-08-01', endDate: '2027-01-31', deadlines: { ALL: '2026-04-01' },
-}
-const SEMESTERS: Record<string, SemesterConfig> = { '2027A': SEMESTER_2027A, '2026B': SEMESTER_2026B }
+// Semester configs in the API's raw shape (served by getSemesterConfiguration); the other routes
+// read them through the same adapter as the app.
+const RAW_SEMESTERS: Record<string, RawSemesterConfig> = { '2027A': RAW_2027A, '2026B': RAW_2026B }
+const MOON_PHASE = RAW_2027A.moonPeriods.map((m) => m.phase)
 
 // The real userinfo is always fetched from the server; this makes the mock act as that user.
 // Call it before the first mock request, so a fresh database is seeded with this user's sheet.
@@ -136,6 +115,13 @@ const save = (db: Db) => localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
 const semidLetter = (semid: string) => semid.split('_')[1][0]
 const semesterOf = (semid: string) => semid.split('_')[0]
 const isEngineering = (semid: string) => semidLetter(semid) === 'E'
+const ENGINEERING = 'Engineering'
+
+// A semester institution; Engineering only for Keck staff.
+const checkAllocInst = (cfg: SemesterConfig, allocinst: string) => {
+    if (!(allocinst in cfg.allocInsts)) throw new ApiError('INVALID_ALLOCINST', allocinst)
+    if (allocinst === ENGINEERING && !USER.Email.endsWith('@keck.hawaii.edu')) throw new ApiError('NOT_AUTHORIZED', 'Engineering is for Keck staff')
+}
 const semesterStarted = (semester: string) => getSemester(hstToday()) >= semester
 
 const isSubmitter = (s: StoredSheet) => s.programInformation.SubmitterId === USER.Id
@@ -198,11 +184,12 @@ const toCoverSheet = (s: StoredSheet): CoverSheet => {
     }
 }
 
-const cfgFor = (semester: string): SemesterConfig => {
-    const cfg = SEMESTERS[semester]
-    if (!cfg) throw new ApiError('SEMESTER_NOT_FOUND', semester)
-    return cfg
+const rawCfgFor = (semester: string): RawSemesterConfig => {
+    const raw = RAW_SEMESTERS[semester]
+    if (!raw) throw new ApiError('SEMESTER_NOT_FOUND', semester)
+    return raw
 }
+const cfgFor = (semester: string): SemesterConfig => toSemesterConfig(rawCfgFor(semester))
 
 const handlers: Record<string, (params: Params, body: Record<string, unknown>) => unknown> = {
     'GET /api/schedule/getObserverInfo': (params) => {
@@ -213,7 +200,7 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
 
     'GET /api/schedule/getSemester': (params) => ({ semester: getSemester(String(params.date)) }),
 
-    'GET /api/proposals/getSemesterConfig': (params) => cfgFor(params.semester ? String(params.semester) : '2027A'),
+    'GET /api/proposals/getSemesterConfiguration': (params) => rawCfgFor(String(params.semester ?? '')),
 
     'GET /api/proposals/getProgramIDs': (params) => {
         const db = load()
@@ -236,10 +223,9 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const allocinst = String(body.allocinst)
         const cfg = cfgFor(semester)
         if (!cfg.open || semesterStarted(semester)) throw new ApiError('SEMESTER_CLOSED', semester)
-        if (!(allocinst in cfg.allocInsts)) throw new ApiError('INVALID_ALLOCINST', allocinst)
-        const engineering = body.engineering === true
-        if (engineering && !USER.Email.endsWith('@keck.hawaii.edu')) throw new ApiError('NOT_AUTHORIZED', 'Engineering programs are for Keck staff')
-        const semid = buildSemid(semester, engineering ? 'E' : cfg.allocInsts[allocinst], nextKtn(db, semester))
+        checkAllocInst(cfg, allocinst)
+        const engineering = allocinst === ENGINEERING
+        const semid = buildSemid(semester, cfg.allocInsts[allocinst], nextKtn(db, semester))
         db.sheets[semid] = {
             semid, stage: 'draft', delFlag: 0,
             programInformation: {
@@ -262,13 +248,15 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const cfg = cfgFor(semester)
         if (!cfg.open || semesterStarted(semester)) throw new ApiError('SEMESTER_CLOSED', semester)
         const allocinst = body.allocinst ? String(body.allocinst) : src.programInformation.AllocInst
-        if (!(allocinst in cfg.allocInsts)) throw new ApiError('INVALID_ALLOCINST', allocinst)
-        const engineering = src.programInformation.ProgramType === 'Engineering'
-        const semid = buildSemid(semester, engineering ? 'E' : cfg.allocInsts[allocinst], nextKtn(db, semester))
+        checkAllocInst(cfg, allocinst)
+        const crosses = (src.programInformation.ProgramType === 'Engineering') !== (allocinst === ENGINEERING)
+        const semid = buildSemid(semester, cfg.allocInsts[allocinst], nextKtn(db, semester))
         const warnings: string[] = []
         const fresh = <T extends { ID?: number }>(rows: T[]): T[] => rows.map((r) => ({ ...r, ID: db.nextId++ }))
         // Dates and PAX belong to the old semester, so they are cleared (README copyCoverSheet details).
-        let details: ProgramDetails | null = src.programDetails ? JSON.parse(JSON.stringify(src.programDetails)) : null
+        // Into or out of Engineering: the old type, details and targets no longer fit.
+        let details: ProgramDetails | null = src.programDetails && !crosses ? JSON.parse(JSON.stringify(src.programDetails)) : null
+        if (crosses) warnings.push('The program type, program details and targets were not copied, because the sheet moved into or out of Engineering.')
         if (details?.type === 'Classical') details = { ...details, instruments: fresh(details.instruments.map((r) => ({ ...r, PAX: cfg.moonPeriods.map(() => '-' as const) }))), avoidDates: [] }
         if (details?.type === 'Cadence') details = { ...details, runs: fresh(details.runs.map((r) => ({ ...r, Date: '' }))) }
         if (details?.type === 'Specific') details = { ...details, targets: fresh(details.targets.map((t) => ({ ...t, dates: fresh(t.dates.map((d) => ({ ...d, Date: '' }))) }))) }
@@ -280,13 +268,14 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
             programInformation: {
                 ...src.programInformation, KTN: semid, AllocInst: allocinst, SubmitterId: USER.Id,
                 ProprietaryPeriod: (allocinst === 'NASA' || allocinst === 'JWST-Joint') && pp === 18 ? 12 : pp,
+                ...(crosses ? { ProgramType: allocinst === ENGINEERING ? 'Engineering' as const : null } : {}),
             },
             pi: src.pi ? { ...src.pi, ID: db.nextId++ } : null,
             cois: fresh(src.cois),
             programDetails: details,
-            targets: fresh(src.targets),
+            targets: crosses ? [] : fresh(src.targets),
             history: [],
-            saved: { ...src.saved, programDetails: false },
+            saved: { ...src.saved, programDetails: false, ...(crosses ? { programInformation: false, targets: false } : {}) },
         }
         addStatus(db.sheets[semid], `copied from ${src.semid}`)
         save(db)
@@ -298,25 +287,31 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const s = editableSheet(db, body.semid)
         const cfg = cfgFor(semesterOf(s.semid))
         const allocinst = String(body.allocinst)
-        if (!(allocinst in cfg.allocInsts)) throw new ApiError('INVALID_ALLOCINST', allocinst)
+        checkAllocInst(cfg, allocinst)
+        if (isEngineering(s.semid) !== (allocinst === ENGINEERING)) {
+            // Into or out of Engineering: the type is forced (or cleared), so the old details and
+            // targets no longer fit and the later steps must be saved again.
+            s.programInformation.ProgramType = allocinst === ENGINEERING ? 'Engineering' : null
+            s.programDetails = null
+            s.targets = []
+            s.saved = { ...s.saved, programInformation: false, programDetails: false, targets: false }
+        }
         const oldDefault = cfg.defaultProprietaryPeriod[s.programInformation.AllocInst] ?? cfg.defaultProprietaryPeriod.default
         if (s.programInformation.ProprietaryPeriod === oldDefault) {
             s.programInformation.ProprietaryPeriod = cfg.defaultProprietaryPeriod[allocinst] ?? cfg.defaultProprietaryPeriod.default
         }
         s.programInformation.AllocInst = allocinst
         let semid = s.semid
-        if (!isEngineering(s.semid)) {
-            const [sem, code] = s.semid.split('_')
-            const newSemid = `${sem}_${cfg.allocInsts[allocinst]}${code.slice(1)}`
-            if (newSemid !== s.semid) {
-                if (db.sheets[newSemid]) throw new ApiError('SEMID_EXISTS', newSemid)
-                delete db.sheets[s.semid]
-                addStatus(s, `was ${s.semid}`)
-                s.semid = newSemid
-                s.programInformation.KTN = newSemid
-                db.sheets[newSemid] = s
-                semid = newSemid
-            }
+        const [sem, code] = s.semid.split('_')
+        const newSemid = `${sem}_${cfg.allocInsts[allocinst]}${code.slice(1)}`
+        if (newSemid !== s.semid) {
+            if (db.sheets[newSemid]) throw new ApiError('SEMID_EXISTS', newSemid)
+            delete db.sheets[s.semid]
+            addStatus(s, `was ${s.semid}`)
+            s.semid = newSemid
+            s.programInformation.KTN = newSemid
+            db.sheets[newSemid] = s
+            semid = newSemid
         }
         save(db)
         return { success: 'SUCCESS', semid }
@@ -423,12 +418,6 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         return { success: 'SUCCESS' }
     },
 
-    'GET /api/proposals/getInstrumentAvailability': (params) => {
-        const cfg = cfgFor(String(params.semester))
-        // Pretend LRIS is away for a few periods, so the PAX colouring shows up.
-        const away = String(params.instrument).startsWith('LRIS') ? [4, 5, 6] : []
-        return { success: 'SUCCESS', available: cfg.moonPeriods.map((_, i) => !away.includes(i)) }
-    },
 }
 
 export const mockRequest = async <T,>(method: Method, url: string, params: Params, body: unknown): Promise<T> => {

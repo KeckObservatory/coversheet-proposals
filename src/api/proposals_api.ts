@@ -2,6 +2,8 @@
 // the ones specified in README.md section 3; none of the new routes exist on the server yet.
 import { config } from '../config.tsx';
 import { del, get, post } from './api_root.tsx';
+import { RawSemesterConfig, toSemesterConfig } from './semester_config.ts';
+import { hstToday, nextSemester } from '../date_utils.tsx';
 
 const URL = config.proposals_api_url
 
@@ -17,6 +19,8 @@ export interface MoonPeriod {
     phase: string, // D, G-DL, B, G-DE
     dates: string, // "1-10 Feb", "31 Mar - 9 Apr"
     lstMidnight: string,
+    start?: string, // ISO dates read from `dates`, when it can be read
+    end?: string,
 }
 
 // Replaces pcs_param_file_<semester>.php.
@@ -32,6 +36,7 @@ export interface SemesterConfig {
     telescopes: Record<string, string[]>,
     twilightInstruments: string[],
     moonPeriods: MoonPeriod[],
+    instrumentNotAvailable: Record<string, { start: string, end: string }[]>, // ISO dates, inclusive
     programTypes: ProgramType[],
     defaultProprietaryPeriod: Record<string, number>, // "default" plus per-AllocInst overrides
     instructionsHtml?: string,
@@ -187,8 +192,10 @@ interface SemidResult extends Success { semid: string, warnings?: string[] }
 
 // ---------------------------------------------------------------- routes
 
+// With no semester, the one cover sheets are being written for: the next one.
 export const get_semester_config = (semester?: string): Promise<SemesterConfig> => {
-    return get(URL + '/getSemesterConfig', { semester })
+    return get<RawSemesterConfig>(URL + '/getSemesterConfiguration', { semester: semester ?? nextSemester(hstToday()) })
+        .then(toSemesterConfig)
 }
 
 export const get_cover_sheet = (semid: string): Promise<CoverSheet> => {
@@ -201,8 +208,9 @@ export const get_my_cover_sheets = (obsid: number, semester?: string): Promise<C
         .then((res) => res.programs ?? [])
 }
 
-export const start_cover_sheet = (semester: string, allocinst: string, engineering: boolean): Promise<SemidResult> => {
-    return post(URL + '/startCoverSheet', { semester, allocinst, engineering })
+// allocinst "Engineering" makes an Engineering sheet (E semid).
+export const start_cover_sheet = (semester: string, allocinst: string): Promise<SemidResult> => {
+    return post(URL + '/startCoverSheet', { semester, allocinst })
 }
 
 export const copy_cover_sheet = (semid: string, semester: string, allocinst?: string): Promise<SemidResult> => {
@@ -237,10 +245,4 @@ export const submit_cover_sheet = (semid: string, stage: Stage): Promise<Success
 
 export const delete_cover_sheet = (semid: string): Promise<Success> => {
     return del(URL + '/deleteCoverSheet', { semid })
-}
-
-// Per moon period, true when the instrument is available (proposals.InstrumentUnavailable).
-export const get_instrument_availability = (semester: string, instrument: string): Promise<boolean[]> => {
-    return get<{ available: boolean[] }>(URL + '/getInstrumentAvailability', { semester, instrument })
-        .then((res) => res.available)
 }

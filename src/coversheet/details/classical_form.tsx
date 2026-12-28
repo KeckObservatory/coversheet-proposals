@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -10,8 +10,9 @@ import TableRow from '@mui/material/TableRow';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { ClassicalDetails, get_instrument_availability, MoonPeriod, PAX } from '../../api/proposals_api.ts';
-import { keckColors } from '../../theme.tsx';import { BLOCKS, emptyAvoidDate, emptyClassicalInstrument, instrumentOptions, NIGHT_PORTIONS, nightsLabel, PAX_VALUES, updateAt, removeAt, moonColor } from '../coversheet_utils.ts';
+import { ClassicalDetails, MoonPeriod, PAX } from '../../api/proposals_api.ts';
+import { keckColors } from '../../theme.tsx';
+import { BLOCKS, emptyAvoidDate, emptyClassicalInstrument, instrumentAvailability, instrumentOptions, NIGHT_PORTIONS, nightsLabel, PAX_VALUES, updateAt, removeAt, moonColor } from '../coversheet_utils.ts';
 import { DateField, SectionTitle, SelectField } from '../form_parts.tsx';
 import { AddButton, FormProps, RemoveButton } from './rows.tsx';
 
@@ -98,25 +99,10 @@ function MoonLegend() {
     )
 }
 
-// Availability per instrument and moon period, from proposals.InstrumentUnavailable.
-function useAvailability(semester: string, instruments: string[]): Record<string, boolean[]> {
-    const [availability, setAvailability] = useState<Record<string, boolean[]>>({})
-    const key = instruments.join('|')
-    useEffect(() => {
-        let stale = false
-        const missing = instruments.filter((i) => i && !(i in availability))
-        Promise.all(missing.map((i) => get_instrument_availability(semester, i).then((a) => [i, a] as const).catch(() => [i, []] as const)))
-            .then((found) => { if (!stale && found.length) setAvailability((prev) => ({ ...prev, ...Object.fromEntries(found) })) })
-        return () => { stale = true }
-        // Only refetch when the set of instruments changes.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [semester, key])
-    return availability
-}
-
 export function PaxGrid({ cfg, value, onChange, disabled }: FormProps<ClassicalDetails>) {
     const cols = value.instruments
-    const availability = useAvailability(cfg.semester, cols.map((c) => c.Instrument))
+    // Per instrument and moon period, from the semester config's instrumentNotAvailable.
+    const availability = Object.fromEntries(cols.map((c) => [c.Instrument, instrumentAvailability(cfg, c.Instrument)]))
 
     const setPax = (col: number, period: number, pax: PAX) => {
         const next = cols.map((c, i) => (i === col ? { ...c, PAX: c.PAX.map((p, j) => (j === period ? pax : p)) } : c))
