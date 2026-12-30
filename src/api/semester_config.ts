@@ -12,15 +12,19 @@ dayjs.extend(utc)
 export interface RawSemesterConfig {
     semester: string,
     previousSemester?: string,
-    institutions: Record<string, string>[], // [{"CIT": "C"}, ...]: AllocInst -> KTN letter
-    instruments: Record<string, string>[], // [{"HIRESr": "Hr"}, ...]: instrument -> short code
-    telescopes: Record<string, string[]>[], // [{"k1": ["HIRESr", ...]}, ...]
+    // The deployed route sends maps ({"CIT": "C", ...}); the first sample sent lists of one-key
+    // objects ([{"CIT": "C"}, ...]). Both are accepted.
+    institutions: OneOrMany<string>, // AllocInst -> KTN letter
+    instruments: OneOrMany<string>, // instrument -> short code
+    telescopes: OneOrMany<string[]>, // {"k1": ["HIRESr", ...]}
     twilightInstruments: string[],
     // lst_midnight is "08:45" for some periods and minutes after midnight (608 = 10:08) for others.
     moonPeriods: { phase: string, dates: string, lst_midnight: string | number }[],
-    // [{"KPF": [{"StartDate": "Mon, 01 Feb 2027 00:00:00 GMT", "EndDate": "..."}]}, ...]
-    instrumentNotAvailable?: Record<string, { StartDate: string, EndDate: string }[]>[],
+    // {"KPF": [{"StartDate": "Mon, 01 Feb 2027 00:00:00 GMT", "EndDate": "..."}]}
+    instrumentNotAvailable?: OneOrMany<{ StartDate: string, EndDate: string }[]>,
 }
+
+type OneOrMany<T> = Record<string, T> | Record<string, T>[]
 
 // Not in the response yet. The PHP rules: 18 months, 12 for NASA and JWST-Joint.
 const DEFAULT_PROPRIETARY_PERIOD = { default: 18, NASA: 12, 'JWST-Joint': 12 }
@@ -28,8 +32,8 @@ const DEFAULT_PROPRIETARY_PERIOD = { default: 18, NASA: 12, 'JWST-Joint': 12 }
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const pad = (n: number) => String(n).padStart(2, '0')
 
-// The list-of-one-key-objects shape, flattened in order: [{a: 1}, {b: 2}] -> {a: 1, b: 2}.
-const flatten = <T,>(list: Record<string, T>[] = []): Record<string, T> => Object.assign({}, ...list)
+// A map as is; a list of one-key objects flattened in order: [{a: 1}, {b: 2}] -> {a: 1, b: 2}.
+const flatten = <T,>(v: OneOrMany<T> = {}): Record<string, T> => (Array.isArray(v) ? Object.assign({}, ...v) : { ...v })
 
 const lstText = (v: string | number): string => (typeof v === 'number' ? `${pad(Math.floor(v / 60))}:${pad(v % 60)}` : v)
 

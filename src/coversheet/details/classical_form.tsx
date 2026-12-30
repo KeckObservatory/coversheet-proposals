@@ -105,7 +105,8 @@ export function PaxGrid({ cfg, value, onChange, disabled }: FormProps<ClassicalD
     const availability = Object.fromEntries(cols.map((c) => [c.Instrument, instrumentAvailability(cfg, c.Instrument)]))
 
     const setPax = (col: number, period: number, pax: PAX) => {
-        const next = cols.map((c, i) => (i === col ? { ...c, PAX: c.PAX.map((p, j) => (j === period ? pax : p)) } : c))
+        // Over the moon periods, not c.PAX: a PAX string from the server may be short or empty.
+        const next = cols.map((c, i) => (i === col ? { ...c, PAX: cfg.moonPeriods.map((_, j) => (j === period ? pax : c.PAX[j] ?? '-')) } : c))
         onChange({ ...value, instruments: next })
     }
     const fillColumn = (col: number, pax: PAX) => {

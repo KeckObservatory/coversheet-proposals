@@ -69,10 +69,10 @@ that has not been saved.
 
 | # | Step | Route called | Unlocks when |
 |---|---|---|---|
-| 1 | Start: semester and AllocInst, from the semester config; AllocInst defaults to `userinfo.AllocInst`. `Engineering` is one of the institutions, listed only for Keck staff (`userinfo.Email` ends in `@keck.hawaii.edu`); it gives an `E` semid. Instead of starting blank, the user can **copy** one of their past coversheets (listed with `getProgramIDs?type=coversheet`, no semester). Once the sheet exists, AllocInst can still be changed here, which gives the sheet a new semid. | `POST startCoverSheet` or `POST copyCoverSheet` → `semid`; later `POST updateAllocInst` → new `semid` | a semid comes back |
+| 1 | Start: semester and AllocInst, from the semester config; AllocInst defaults to `userinfo.AllocInst`. Keck staff (`userinfo.Email` ends in `@keck.hawaii.edu`) also see an "engineering program" checkbox, which gives an `E` semid. Instead of starting blank, the user can **copy** one of their past coversheets (listed with `getProgramIDs?type=coversheet`, no semester). Once the sheet exists, AllocInst can still be changed here, which gives the sheet a new semid. | `POST startCoverSheet` or `POST copyCoverSheet` → `semid`; later `POST updateAllocInstitution` → new `semid` | a semid comes back |
 | 2 | PI: defaults to the logged-in user; last-name lookup to change it | `POST updateContactInformation` (`type=PI`) | it saves |
 | 3 | Collaborators (COIs) | `POST updateContactInformation` (`type=COI`) | it saves (an empty list is allowed) |
-| 4 | Program info: title, summary, program type, PP, KOA/KPF access, special requests. For an Engineering sheet (AllocInst `Engineering`, chosen in step 1) the type is fixed to Engineering. Otherwise Engineering is not offered. | `POST updateProgramInformation` | it saves |
+| 4 | Program info: title, summary, program type, PP, KOA/KPF access, special requests. For an engineering sheet (checkbox in step 1) the type is fixed to Engineering. Otherwise Engineering is not offered. | `POST updateProgramInformation` | it saves |
 | 5 | Program details: a different form for each type (Classical / Cadence / Specific / ToO / Engineering) | `POST updateProgramDetails` | it saves |
 | 6 | Priority targets (Classical and Cadence only. Specific keeps its targets in step 5, and ToO and Engineering have none, so the step is skipped) | `POST updateTargetList` | it saves |
 | 7 | Review & submit: read-only view of the whole sheet, printable to PDF, then submit or save as draft | `POST submitCoverSheet` (`stage=submitted\|draft`) | — |
@@ -137,13 +137,6 @@ concatenation, and table or column names put into f-strings must come from a fix
 | `UPDATE proposals.KTN SET KTN = LAST_INSERT_ID(KTN + 1) WHERE Semester=%s` (insert the row if missing) | Atomic KTN numbering, which replaces the racy read-then-update in `getKtn()`. |
 | New `proposals.SemesterConfig (Semester PK, Config JSON, ModificationTime)` (or a MongoDB collection) | Replaces `pcs_param_file_<semester>.php`; see 3.3. |
 
-**Engineering as an institution.** New Engineering sheets are stored with
-`AllocInst='Engineering'`; the PHP stored `AllocInst='KECK'` with `ProgramType='Engineering'`.
-Anything that groups or filters by `AllocInst` (TACTools, time accounting, reports) must treat
-`Engineering` as its own value. Old sheets keep `KECK`: either backfill
-`UPDATE ProgramInformation SET AllocInst='Engineering' WHERE ProgramType='Engineering'`, or
-accept both (an old E sheet copied into a new semester takes the institution chosen for the copy).
-
 **Hide drafts from existing readers (decided).** Because step 1 creates `ProgramInformation` rows
 straight away, unfinished drafts would otherwise appear wherever `ProgramInformation` is read:
 `getAllProposals`, TACTools (`approvedList.php`, `scheduler.inc`, `schedTool`, `viewKTN.php`),
@@ -177,10 +170,9 @@ Dec 2026; full copy in `src/api/mock_semester_config.ts`):
 ```
 `src/api/semester_config.ts` (`toSemesterConfig`) turns it into the `SemesterConfig` the forms use:
 
-- The one-key-object lists (`institutions`, `instruments`, `telescopes`, `instrumentNotAvailable`)
-  become maps, in order. `institutions` becomes `allocInsts`.
-- **API change wanted:** add `{"Engineering": "E"}` to `institutions`. Engineering is an
-  institution now (section 5); without the entry, staff can't start Engineering sheets.
+- `institutions`, `instruments`, `telescopes` and `instrumentNotAvailable` are maps on the
+  deployed route (the first sample sent lists of one-key objects; both are accepted).
+  `institutions` becomes `allocInsts`.
 - `lst_midnight` is a string for some periods and minutes after midnight for others (608 = 10:08);
   both become `"HH:MM"`. **API fix wanted:** send one format.
 - `instrumentNotAvailable` dates are read as UTC calendar dates (in HST they'd be the day before).
@@ -202,34 +194,42 @@ Dec 2026; full copy in `src/api/mock_semester_config.ts`):
 2026B). Phase 2 adds an admin route (`updateSemesterConfig`) so the scheduler stops editing PHP
 files.
 
-#### `POST startCoverSheet` — body `{semester, allocinst}`
+#### `POST startCoverSheet` — body `{semester, allocinst, engineering: false}`
 1. Check that the semester exists in `SemesterConfig`, is open, and has not started, and that
    `allocinst` is a key of `allocInsts`.
-2. `allocinst: "Engineering"` is allowed only if the caller's `observers.Email` ends in
-   `@keck.hawaii.edu` (checked on the server, in every route that takes `allocinst`).
-3. Get the next KTN number atomically and build `semid` from the institution's letter
-   (`Engineering` → `E`).
+2. `engineering: true` is allowed only if the caller's `observers.Email` ends in
+   `@keck.hawaii.edu` (checked on the server).
+3. Get the next KTN number atomically and build `semid`: the institution letter, or `E` for
+   engineering.
 4. Insert `ProgramInformation (KTN, AllocInst, SubmitterId=<cookie obsid>, Stage='draft', ProprietaryPeriod=<default for allocinst>)`
-   with `ProgramType='Engineering'` when the institution is Engineering, and a `Status` row `created`.
+   with `ProgramType='Engineering'` when engineering, and a `Status` row `created`.
 5. Return `{success, semid}`.
 
-#### `POST updateAllocInst` — body `{semid, allocinst}` → `{success, semid}`
+#### `POST updateAllocInstitution` — body `{semid, allocinst}` → `{success, semid}`
 Changes the allocating institution of a draft:
-1. Check editability and that `allocinst` is valid for the semester (Engineering: staff only).
-2. Update `ProgramInformation.AllocInst`. **Into or out of Engineering**: set `ProgramType` to
-   `Engineering` (into) or NULL (out of), soft-delete the detail rows and `TargetList`, so the
-   user saves steps 4-6 again.
-3. If the letter changes, rename the KTN with `rename_cover_sheet()`
+1. Check editability and that `allocinst` is valid for the semester.
+2. Update `ProgramInformation.AllocInst`.
+3. For a non-engineering sheet whose letter changes, rename the KTN with `rename_cover_sheet()`
    (3.5). Keep the number and swap the letter, as the PHP does, e.g. `2027A_U012` → `2027A_C012`.
    The number comes from the semester-wide counter, so the new semid can't already exist (check
    anyway and fail with `SEMID_EXISTS`).
 4. If the `ProprietaryPeriod` still has the old institution's default, reset it to the new
    default.
 
-Return the **new** semid. The UI replaces `?semid=` in the URL with it.
+Return the **new** semid. The UI replaces `?semid=` in the URL with it. Engineering sheets keep
+their `E` semid; only `AllocInst` changes.
 
 #### `GET getCoverSheet?semid=`
-Everything needed to draw the stepper and the review page, in one call:
+Everything needed to draw the stepper and the review page, in one call. **As deployed** (Dec 2026) the sheet
+comes wrapped, `{"success": "SUCCESS", "semid": ..., "coversheet": {"ProgramInformation": {...}}}`,
+with only the `ProgramInformation` row, named after its table. `src/api/cover_sheet.ts`
+(`toCoverSheet`) reads each section under its table name (`ProgramInformation`,
+`ContactInformation` with a `Type` column, `TargetList`, `Status`) or the camelCase name below, turns
+NULL text columns into `''`, and works out whatever is missing (stage, lock reason, permissions,
+`completed`) from the data and the logged in user. The server must still enforce the rules. The
+target shape is still the one below. An unknown semid gives
+`{"success": "ERROR", "msg": "SEMID_NOT_FOUND_ERROR", "message": "Semid … not found", "coversheet": {}}`;
+the client takes `msg` as the error code when it is there, `message` otherwise.
 ```json
 { "success": "SUCCESS", "semid": "2027A_U012", "semester": "2027A",
   "stage": "draft", "editable": true, "lockReason": null,
@@ -258,23 +258,25 @@ Phase 2 will reuse this route for the TAC and add a `tac` block (latest `*_TAC` 
 - Fields: `ProgramType, ProgramTitle, ProgramSummary (≤1000), NightsToComplete, ProprietaryPeriod,
   PPJustification, SpecialRequests, KoaAccess, KpfAccess`.
 - Required: `ProgramTitle, ProgramSummary, ProgramType, ProprietaryPeriod`.
-- Engineering is the institution (step 1) and is tied to the `E` semid. An `E` sheet must have
+- Engineering is decided in step 1 and is tied to the `E` semid. An `E` sheet must have
   `ProgramType=Engineering`, and any other sheet must not (`TYPE_NOT_ALLOWED`). This keeps
-  `updateProgramInformation` from ever renaming the KTN; only `updateAllocInst` moves a sheet in
-  or out of Engineering. `ToO` is not allowed for ANU-AAL.
+  `updateProgramInformation` from ever renaming the KTN. `ToO` is not allowed for ANU-AAL.
 - **If the type changes**, soft-delete the old type's detail rows and clear `TargetList` when the
   new type doesn't use it, so the review page and email never show stale data.
 
-#### `POST updateProgramDetails` — body `{semid, programType, details: {...}}`
+#### `POST updateProgramDetails` — body `{semid, programType, data}`
 `programType` must match `ProgramInformation.ProgramType`. Validation follows 1 and `share.inc`:
 
-| Type | `details` |
+| Type | Rest of the body |
 |---|---|
-| Classical | `{instruments: [{ID?, Instrument, Portion, Blocks, Total, PAX: ["P","A","X", ...one per moon period]}], avoidDates: [{ID?, AvoidStartDate, AvoidEndDate}]}`. Avoid dates must be ordered and inside the semester. |
-| Cadence | `{Twilight: "Yes"\|"No", twilightInstruments?: [...], runs?: [{ID?, Instrument, Date, DayRange, Time, Portion: [1-4,...], Nights}]}`. Twilight instruments must come from `twilightInstruments`. |
-| Specific | `{targets: [{ID?, Target, RA, DECL, Epoch, Instrument, Time, Nights, dates: [{ID?, Date, Portion, Priority}]}]}`. `dates.length` must be ≥ `Nights`. |
-| ToO | `{tooHoursPartner, tooHoursInstitution, tooInstrument: [...]}`. Hours 0–20, at least one instrument. |
-| Engineering | `{runs: [{ID?, Date, Instrument, Hours, EngType}], addition: {ProjectSupport, Project, DataPlan, PreviousStatus}}` |
+| Classical | `data: [{ID?, Instrument, Portion, Blocks, Total, PAX: "P:A:-:X:..." (one per moon period, joined with `:`; sent and received as a string)}], avoidDates: [{ID?, AvoidStartDate, AvoidEndDate}]` (avoid dates next to `data`, not in it). Avoid dates must be ordered and inside the semester. |
+| Cadence | `data: {Twilight: "Yes"\|"No", twilightInstruments?: [...], runs?: [{ID?, Instrument, Date, DayRange, Time, Portion: [1-4,...], Nights}]}`. Twilight instruments must come from `twilightInstruments`. |
+| Specific | `data: [{ID?, Target, RA, DECL, Epoch, Instrument, Time, Nights, dates: [{ID?, Date, Portion, Priority}]}]`. `dates.length` must be ≥ `Nights`. |
+| ToO | `data: {tooHoursPartner, tooHoursInstitution, tooInstrument: [...]}`. Hours 0–20, at least one instrument. |
+| Engineering | `data: {runs: [{ID?, Date, Instrument, Hours, EngType}], addition: {ProjectSupport, Project, DataPlan, PreviousStatus}}` |
+
+The forms keep these flat (`{type, instruments, avoidDates}` and so on); `toDetailsPayload` and
+`fromDetailsPayload` in `proposals_api.ts` convert. `getCoverSheet` may send either shape.
 
 Instruments must be keys of the semester's `instruments`. Return `kpfcc: true` when any instrument
 is `KPF-CC`, so the UI can link to the KPF-CC target submission page.
@@ -290,6 +292,8 @@ Owners only (submitter or PI, 3.1); COIs can edit but not submit or reopen.
 - `draft`: allowed only before the semester starts. Write a `Status` row.
 
 #### `DELETE deleteCoverSheet?semid=` (also accept `POST {semid}`)
+As deployed, `semid` in the query string alone gives `MISSING_SEMID`, and `POST` gives 405. The
+client sends `semid` in both the query string and a JSON body.
 Soft delete: `ProgramInformation.DelFlag=1` plus a `Status` row `deleted by <obsid>`. Nothing is
 ever hard-deleted.
 
@@ -321,15 +325,14 @@ the PHP heuristics. `ToOInformation` has no `DelFlag`: upsert the single `Type='
 | `GET schedule/getSemester?date=yyyy-mm-dd` | **Exists.** Used by the UI to show the lock. The API checks the lock itself with `get_semester()`. |
 | `GET proposals/getProgramIDs?type=coversheet&semester=` | **Exists.** "My coversheets" list for the landing page: every coversheet the caller is a contributor on (submitter, PI or COI, 3.1). Check that it includes COI sheets, and add `Stage` to its output. Without `semester` it returns the user's coversheets from every semester, which is the source list for "Copy a past coversheet" in step 1. |
 | `POST proposals/copyCoverSheet {semid, semester, allocinst?}` → `{semid}` | **New, phase 1.** Port of `createCopy()`, details below. |
-| `rename_cover_sheet(db, old, new)` (function in `proposals_functions.py`, not a route) | **New.** Used by `updateAllocInst`. Changes the KTN in **every** table that has one, inside one transaction: `ProgramInformation, ContactInformation, Status, TargetList, DatesToAvoid, ClassicalInformation, CadenceInformation, SpecificInformation, SpecificNight, ToOInformation, EngineeringInformation, EngineeringAddition` (the PHP misses the last three and `DatesToAvoid`). Writes `Status 'was <old>'`. Refuses if any `*_TAC` row exists for the old KTN. |
+| `rename_cover_sheet(db, old, new)` (function in `proposals_functions.py`, not a route) | **New.** Used by `updateAllocInstitution`. Changes the KTN in **every** table that has one, inside one transaction: `ProgramInformation, ContactInformation, Status, TargetList, DatesToAvoid, ClassicalInformation, CadenceInformation, SpecificInformation, SpecificNight, ToOInformation, EngineeringInformation, EngineeringAddition` (the PHP misses the last three and `DatesToAvoid`). Writes `Status 'was <old>'`. Refuses if any `*_TAC` row exists for the old KTN. |
 | `GET proposals/getCoverSheetPDF?semid=` | **New, needed only if the email keeps its PDF attachment** (3.6). |
 
 #### `copyCoverSheet` details
 - **Source**: any coversheet the caller may read (submitter, PI, COI or admin), from any semester,
   draft or submitted. `DelFlag=1` sources are refused.
-- **Target**: `semester` must be open and not started. `allocinst` defaults to the source's (Engineering: staff
-  only). If the copy moves into or out of Engineering, the program type, details and targets are
-  not copied (type `Engineering` or NULL), with a warning.
+- **Target**: `semester` must be open and not started. `allocinst` defaults to the source's. The
+  engineering flag comes from the source's type, and only Keck staff may copy an Engineering sheet.
 - **New sheet**: a new KTN from the counter, `Stage='draft'`, `SubmitterId=<caller>`, `Status`
   row `copied from <source semid>`.
 - **What is copied**: `ProgramInformation` (AllocInst, ProgramType, Title, Summary, Priority,
@@ -422,7 +425,7 @@ src/
   coversheet/
     coversheet_page.tsx         loads getSemesterConfiguration + getCoverSheet, owns the MUI Stepper
     my_cover_sheets.tsx         landing page: getProgramIDs?type=coversheet, all semesters, with stage
-    start_step.tsx              step 1: start (AllocInst; Engineering for staff), copy a past sheet, change AllocInst, delete draft
+    start_step.tsx              step 1: start (AllocInst, Engineering? for staff), copy a past sheet, change AllocInst, delete draft
     contact_step.tsx            steps 2-3: PI (defaults to the user; CIT priority) and collaborators
     observer_lookup.tsx         last-name lookup (schedule/getObserverInfo?last=)
     program_info_step.tsx       step 4: data access, title, summary (1000 chars), PP, program type
@@ -457,8 +460,8 @@ src/
 |---|---|
 | Who may edit | Everyone on the coversheet: submitter, PI and COIs. Only the submitter and PI may submit, set back to draft or delete (3.1). |
 | Semester config | Its own route, `getSemesterConfiguration?semester=`, which also carries instrument availability (3.3). |
-| Engineering | An allocating institution (`Engineering` → `E`), offered to Keck staff only. Changing the institution moves a sheet in or out of Engineering and clears its program type, details and targets. Engineering sheets are stored with `AllocInst='Engineering'`, not `Keck` as in the PHP (see 3.2). |
-| AllocInst | Can be changed after step 1 with `updateAllocInst`, which renames the semid (same number, new letter). |
+| Engineering | Asked in step 1 (Keck staff only), which fixes the `E` semid. The program type can't move a sheet in or out of Engineering. |
+| AllocInst | Can be changed after step 1 with `updateAllocInstitution`, which renames the semid (same number, new letter). |
 | Priority targets | A separate step and route, `updateTargetList`. |
 | Locking | Only when the semester starts, for now. Deadlines are stored but not enforced. The check lives in one function so it is easy to change. |
 | Copy | In phase 1 (`copyCoverSheet`), from any of the user's past coversheets. |

@@ -81,20 +81,8 @@ export const isStaffEmail = (email?: string): boolean => {
     return (email ?? '').trim().toLowerCase().endsWith(config.staff_email_domain)
 }
 
-// Engineering is an allocating institution like any other (KTN letter E), offered to Keck staff only.
-export const ENGINEERING = 'Engineering'
-
-// "2027A_E012" -> engineering: the E comes from the Engineering institution.
+// "2027A_E012" -> engineering. The letter after the underscore is fixed by step 1.
 export const isEngineeringSemid = (semid: string): boolean => semid.split('_')[1]?.startsWith('E') ?? false
-
-// The semester's institutions, without Engineering for non-staff. `keep` stays listed regardless,
-// so a sheet's current institution can always be shown.
-export const allocInstOptions = (cfg: SemesterConfig, isStaff: boolean, keep?: string): string[] => {
-    return Object.keys(cfg.allocInsts).filter((a) => isStaff || a !== ENGINEERING || a === keep)
-}
-
-// Moving a sheet into or out of Engineering clears its program type, details and targets.
-export const crossesEngineering = (fromEngineering: boolean, toAllocInst: string): boolean => fromEngineering !== (toAllocInst === ENGINEERING)
 
 export const semesterOf = (semid: string): string => semid.split('_')[0]
 

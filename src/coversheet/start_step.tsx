@@ -2,7 +2,9 @@ import { useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import Divider from '@mui/material/Divider';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import {
@@ -11,7 +13,7 @@ import {
 import { MessageDialog } from '../message_dialog.tsx';
 import { useFetch } from '../use_fetch.tsx';
 import { useUser } from '../user.tsx';
-import { allocInstOptions, crossesEngineering, ENGINEERING, isEngineeringSemid } from './coversheet_utils.ts';
+import { isEngineeringSemid } from './coversheet_utils.ts';
 import { SaveBar, SectionTitle, SelectField } from './form_parts.tsx';
 import { useAction } from './form_utils.ts';
 
@@ -30,8 +32,9 @@ export function StartStep({ cfg, sheet, onSaved, onDeleted }: Props) {
 
 function NewSheet({ cfg, onSaved }: { cfg: SemesterConfig, onSaved: (semid: string) => void }) {
     const user = useUser()
-    const allocInsts = allocInstOptions(cfg, user.isStaff)
+    const allocInsts = Object.keys(cfg.allocInsts)
     const [allocInst, setAllocInst] = useState(allocInsts.includes(user.info.AllocInst) ? user.info.AllocInst : '')
+    const [engineering, setEngineering] = useState(false)
     const start = useAction()
 
     const { data: past = [] } = useFetch(() => get_my_cover_sheets(user.info.Id), [user.info.Id])
@@ -40,7 +43,6 @@ function NewSheet({ cfg, onSaved }: { cfg: SemesterConfig, onSaved: (semid: stri
     const [copyWarnings, setCopyWarnings] = useState<{ semid: string, warnings: string[] }>()
     const copy = useAction()
     const sourceSheet = past.find((p) => p.semid === source)
-    const copyCrosses = !!sourceSheet && !!copyAllocInst && crossesEngineering(sourceSheet.ProgramType === 'Engineering', copyAllocInst)
 
     if (!cfg.open) return <Alert severity="info">Semester {cfg.semester} is not open for cover sheets yet.</Alert>
 
@@ -51,17 +53,22 @@ function NewSheet({ cfg, onSaved }: { cfg: SemesterConfig, onSaved: (semid: stri
                 This creates the cover sheet and its SEMID. You can save it as a draft and come back to it at any time before
                 the semester starts.
             </Typography>
-            <SelectField label="Allocating institution" value={allocInst} options={allocInsts} onChange={setAllocInst} minWidth={240} allowEmpty />
-            {allocInst === ENGINEERING && (
-                <Typography variant="body2" sx={{ mt: 1 }}>Engineering cover sheets get an E SEMID and are always Engineering programs.</Typography>
-            )}
+            <Stack spacing={2} alignItems="flex-start">
+                <SelectField label="Allocating institution" value={allocInst} options={allocInsts} onChange={setAllocInst} minWidth={240} allowEmpty />
+                {user.isStaff && (
+                    <FormControlLabel
+                        control={<Checkbox checked={engineering} onChange={(e) => setEngineering(e.target.checked)} />}
+                        label="This is an engineering program (Keck staff only; gets an E SEMID)"
+                    />
+                )}
+            </Stack>
             <SaveBar
                 label="Start cover sheet"
                 busy={start.busy}
                 error={start.error}
                 disabled={!allocInst}
                 onSave={() => start.run(async () => {
-                    const res = await start_cover_sheet(cfg.semester, allocInst)
+                    const res = await start_cover_sheet(cfg.semester, allocInst, engineering)
                     onSaved(res.semid)
                 })}
             />
@@ -91,11 +98,8 @@ function NewSheet({ cfg, onSaved }: { cfg: SemesterConfig, onSaved: (semid: stri
                             />
                             <SelectField label="Allocating institution" value={copyAllocInst} options={allocInsts} onChange={setCopyAllocInst} minWidth={240} allowEmpty />
                         </Stack>
-                        {copyCrosses && (
-                            <Alert severity="warning" sx={{ mt: 1 }}>
-                                Copying {copyAllocInst === ENGINEERING ? 'into' : 'out of'} Engineering leaves out the program type, program
-                                details and targets. You will fill them in again.
-                            </Alert>
+                        {sourceSheet?.ProgramType === 'Engineering' && !user.isStaff && (
+                            <Alert severity="warning" sx={{ mt: 1 }}>Only Keck staff can copy an Engineering cover sheet.</Alert>
                         )}
                         <SaveBar
                             label={`Copy to ${cfg.semester}`}
@@ -118,31 +122,25 @@ function NewSheet({ cfg, onSaved }: { cfg: SemesterConfig, onSaved: (semid: stri
 }
 
 function ExistingSheet({ cfg, sheet, onSaved, onDeleted }: Props & { sheet: CoverSheet }) {
-    const user = useUser()
+    const allocInsts = Object.keys(cfg.allocInsts)
     const current = sheet.programInformation.AllocInst
-    const allocInsts = allocInstOptions(cfg, user.isStaff, current)
     const [allocInst, setAllocInst] = useState(current)
     const [confirmDelete, setConfirmDelete] = useState(false)
     const save = useAction()
     const remove = useAction()
+    const engineering = isEngineeringSemid(sheet.semid)
     const newLetter = cfg.allocInsts[allocInst]
-    const renames = allocInst !== current && `_${newLetter}` !== sheet.semid.match(/_[A-Z]/)?.[0]
-    const crosses = allocInst !== current && crossesEngineering(isEngineeringSemid(sheet.semid), allocInst)
+    const renames = !engineering && allocInst !== current && newLetter !== cfg.allocInsts[current]
 
     return (
         <Box>
             <SectionTitle>Cover sheet {sheet.semid}</SectionTitle>
-            <Typography sx={{ mb: 2 }}>Semester: <strong>{sheet.semester}</strong></Typography>
+            <Typography>Semester: <strong>{sheet.semester}</strong></Typography>
+            <Typography sx={{ mb: 2 }}>Program: <strong>{engineering ? 'Engineering' : 'Science'}</strong> (set when the cover sheet was started)</Typography>
             <SelectField label="Allocating institution" value={allocInst} options={allocInsts} onChange={setAllocInst} disabled={!sheet.editable} minWidth={240} />
             {renames && (
                 <Alert severity="info" sx={{ mt: 1 }}>
                     Changing to {allocInst} changes the SEMID to {sheet.semid.replace(/_[A-Z]/, `_${newLetter}`)}.
-                </Alert>
-            )}
-            {crosses && (
-                <Alert severity="warning" sx={{ mt: 1 }}>
-                    Moving this cover sheet {allocInst === ENGINEERING ? 'into' : 'out of'} Engineering clears its program type, program
-                    details and targets. You will fill them in again.
                 </Alert>
             )}
             <SaveBar

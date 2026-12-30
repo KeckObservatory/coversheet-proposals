@@ -41,7 +41,11 @@ const checkResponse = async <T,>(res: Response, url: string): Promise<T> => {
     // The house error shape is a 200 with success "ERROR" (sometimes wrapped in a list).
     const body = Array.isArray(json) && json.length === 1 ? json[0] : json
     if (body && typeof body === 'object' && 'success' in body && body.success === 'ERROR') {
-        const err = body as { message?: string, details?: unknown }
+        // Some routes put the code in `msg` and a sentence in `message`
+        // ({"msg": "SEMID_NOT_FOUND_ERROR", "message": "Semid 2027A_U012 not found"}); others put
+        // the code in `message`.
+        const err = body as { message?: string, msg?: string, details?: unknown }
+        if (err.msg) throw new ApiError(err.msg, err.details ?? err.message)
         throw new ApiError(err.message ?? 'ERROR', err.details)
     }
     if (body && typeof body === 'object' && 'status' in body && body.status === 'ERROR') {
@@ -75,7 +79,9 @@ export const serverRequest = async <T,>(method: Method, url: string, params: Par
 
 export const get = <T,>(url: string, params: Params = {}) => apiRequest<T>('GET', url, params)
 export const post = <T,>(url: string, body: unknown) => apiRequest<T>('POST', url, {}, body)
-export const del = <T,>(url: string, params: Params) => apiRequest<T>('DELETE', url, params)
+// deleteCoverSheet answers MISSING_SEMID when semid is only in the query string, so the params go
+// in a JSON body as well.
+export const del = <T,>(url: string, params: Params) => apiRequest<T>('DELETE', url, params, params)
 
 // The observers table row for the logged in user, from config.userinfo_url.
 export interface UserInfo {

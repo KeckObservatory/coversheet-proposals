@@ -14,6 +14,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { CoverSheet, get_cover_sheet, get_semester_config, SemesterConfig } from '../api/proposals_api.ts';
 import { LoadState } from '../load_state.tsx';
+import { useUser } from '../user.tsx';
 import { semesterOf, usesTargetList } from './coversheet_utils.ts';
 import { StageChip } from './form_parts.tsx';
 import { StartStep } from './start_step.tsx';
@@ -92,17 +93,18 @@ export function CoverSheetPage({ semid, onOpenSheet, onShowList }: Props) {
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string>()
     const [active, setActive] = useState<StepKey>('start')
+    const obsid = useUser().info.Id
 
     // Loads the semester config and the sheet. Reloads keep showing the old data meanwhile.
     const load = useCallback(async (): Promise<CoverSheet | undefined> => {
         const [c, s] = await Promise.all([
             get_semester_config(semid ? semesterOf(semid) : undefined),
-            semid ? get_cover_sheet(semid) : Promise.resolve(undefined),
+            semid ? get_cover_sheet(semid, obsid) : Promise.resolve(undefined),
         ])
         setCfg(c)
         setSheet(s)
         return s
-    }, [semid])
+    }, [semid, obsid])
 
     useEffect(() => {
         let stale = false

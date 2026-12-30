@@ -4,8 +4,8 @@
 // UI, but it is not a spec: the Python implementation is.
 import { ApiError, Method, ObserverInfo, Params, UserInfo } from './api_root.tsx';
 import {
-    Contact, ContactType, CoverSheet, CoverSheetSummary, ProgramDetails, ProgramInformation,
-    SemesterConfig, Stage, StatusEntry, Target,
+    Contact, ContactType, CoverSheet, CoverSheetSummary, fromDetailsPayload, ProgramDetails, ProgramDetailsPayload,
+    ProgramInformation, SemesterConfig, Stage, StatusEntry, Target,
 } from './proposals_api.ts';
 import { RawSemesterConfig, toSemesterConfig } from './semester_config.ts';
 import { RAW_2026B, RAW_2027A } from './mock_semester_config.ts';
@@ -115,12 +115,8 @@ const save = (db: Db) => localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
 const semidLetter = (semid: string) => semid.split('_')[1][0]
 const semesterOf = (semid: string) => semid.split('_')[0]
 const isEngineering = (semid: string) => semidLetter(semid) === 'E'
-const ENGINEERING = 'Engineering'
-
-// A semester institution; Engineering only for Keck staff.
 const checkAllocInst = (cfg: SemesterConfig, allocinst: string) => {
     if (!(allocinst in cfg.allocInsts)) throw new ApiError('INVALID_ALLOCINST', allocinst)
-    if (allocinst === ENGINEERING && !USER.Email.endsWith('@keck.hawaii.edu')) throw new ApiError('NOT_AUTHORIZED', 'Engineering is for Keck staff')
 }
 const semesterStarted = (semester: string) => getSemester(hstToday()) >= semester
 
@@ -215,7 +211,7 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         return { success: 'SUCCESS', obsid: USER.Id, num: programs.length, programs }
     },
 
-    'GET /api/proposals/getCoverSheet': (params) => toCoverSheet(getSheet(load(), params.semid)),
+    'GET /api/proposals/getCoverSheet': (params) => ({ success: 'SUCCESS', coversheet: toCoverSheet(getSheet(load(), params.semid)) }),
 
     'POST /api/proposals/startCoverSheet': (_params, body) => {
         const db = load()
@@ -224,8 +220,9 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const cfg = cfgFor(semester)
         if (!cfg.open || semesterStarted(semester)) throw new ApiError('SEMESTER_CLOSED', semester)
         checkAllocInst(cfg, allocinst)
-        const engineering = allocinst === ENGINEERING
-        const semid = buildSemid(semester, cfg.allocInsts[allocinst], nextKtn(db, semester))
+        const engineering = body.engineering === true
+        if (engineering && !USER.Email.endsWith('@keck.hawaii.edu')) throw new ApiError('NOT_AUTHORIZED', 'Engineering programs are for Keck staff')
+        const semid = buildSemid(semester, engineering ? 'E' : cfg.allocInsts[allocinst], nextKtn(db, semester))
         db.sheets[semid] = {
             semid, stage: 'draft', delFlag: 0,
             programInformation: {
@@ -249,14 +246,12 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         if (!cfg.open || semesterStarted(semester)) throw new ApiError('SEMESTER_CLOSED', semester)
         const allocinst = body.allocinst ? String(body.allocinst) : src.programInformation.AllocInst
         checkAllocInst(cfg, allocinst)
-        const crosses = (src.programInformation.ProgramType === 'Engineering') !== (allocinst === ENGINEERING)
-        const semid = buildSemid(semester, cfg.allocInsts[allocinst], nextKtn(db, semester))
+        const engineering = src.programInformation.ProgramType === 'Engineering'
+        const semid = buildSemid(semester, engineering ? 'E' : cfg.allocInsts[allocinst], nextKtn(db, semester))
         const warnings: string[] = []
         const fresh = <T extends { ID?: number }>(rows: T[]): T[] => rows.map((r) => ({ ...r, ID: db.nextId++ }))
         // Dates and PAX belong to the old semester, so they are cleared (README copyCoverSheet details).
-        // Into or out of Engineering: the old type, details and targets no longer fit.
-        let details: ProgramDetails | null = src.programDetails && !crosses ? JSON.parse(JSON.stringify(src.programDetails)) : null
-        if (crosses) warnings.push('The program type, program details and targets were not copied, because the sheet moved into or out of Engineering.')
+        let details: ProgramDetails | null = src.programDetails ? JSON.parse(JSON.stringify(src.programDetails)) : null
         if (details?.type === 'Classical') details = { ...details, instruments: fresh(details.instruments.map((r) => ({ ...r, PAX: cfg.moonPeriods.map(() => '-' as const) }))), avoidDates: [] }
         if (details?.type === 'Cadence') details = { ...details, runs: fresh(details.runs.map((r) => ({ ...r, Date: '' }))) }
         if (details?.type === 'Specific') details = { ...details, targets: fresh(details.targets.map((t) => ({ ...t, dates: fresh(t.dates.map((d) => ({ ...d, Date: '' }))) }))) }
@@ -268,50 +263,44 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
             programInformation: {
                 ...src.programInformation, KTN: semid, AllocInst: allocinst, SubmitterId: USER.Id,
                 ProprietaryPeriod: (allocinst === 'NASA' || allocinst === 'JWST-Joint') && pp === 18 ? 12 : pp,
-                ...(crosses ? { ProgramType: allocinst === ENGINEERING ? 'Engineering' as const : null } : {}),
             },
             pi: src.pi ? { ...src.pi, ID: db.nextId++ } : null,
             cois: fresh(src.cois),
             programDetails: details,
-            targets: crosses ? [] : fresh(src.targets),
+            targets: fresh(src.targets),
             history: [],
-            saved: { ...src.saved, programDetails: false, ...(crosses ? { programInformation: false, targets: false } : {}) },
+            saved: { ...src.saved, programDetails: false },
         }
         addStatus(db.sheets[semid], `copied from ${src.semid}`)
         save(db)
         return { success: 'SUCCESS', semid, warnings }
     },
 
-    'POST /api/proposals/updateAllocInst': (_params, body) => {
+    'POST /api/proposals/updateAllocInstitution': (_params, body) => {
         const db = load()
         const s = editableSheet(db, body.semid)
         const cfg = cfgFor(semesterOf(s.semid))
         const allocinst = String(body.allocinst)
         checkAllocInst(cfg, allocinst)
-        if (isEngineering(s.semid) !== (allocinst === ENGINEERING)) {
-            // Into or out of Engineering: the type is forced (or cleared), so the old details and
-            // targets no longer fit and the later steps must be saved again.
-            s.programInformation.ProgramType = allocinst === ENGINEERING ? 'Engineering' : null
-            s.programDetails = null
-            s.targets = []
-            s.saved = { ...s.saved, programInformation: false, programDetails: false, targets: false }
-        }
         const oldDefault = cfg.defaultProprietaryPeriod[s.programInformation.AllocInst] ?? cfg.defaultProprietaryPeriod.default
         if (s.programInformation.ProprietaryPeriod === oldDefault) {
             s.programInformation.ProprietaryPeriod = cfg.defaultProprietaryPeriod[allocinst] ?? cfg.defaultProprietaryPeriod.default
         }
         s.programInformation.AllocInst = allocinst
         let semid = s.semid
-        const [sem, code] = s.semid.split('_')
-        const newSemid = `${sem}_${cfg.allocInsts[allocinst]}${code.slice(1)}`
-        if (newSemid !== s.semid) {
-            if (db.sheets[newSemid]) throw new ApiError('SEMID_EXISTS', newSemid)
-            delete db.sheets[s.semid]
-            addStatus(s, `was ${s.semid}`)
-            s.semid = newSemid
-            s.programInformation.KTN = newSemid
-            db.sheets[newSemid] = s
-            semid = newSemid
+        // An Engineering sheet keeps its E semid whatever the institution.
+        if (!isEngineering(s.semid)) {
+            const [sem, code] = s.semid.split('_')
+            const newSemid = `${sem}_${cfg.allocInsts[allocinst]}${code.slice(1)}`
+            if (newSemid !== s.semid) {
+                if (db.sheets[newSemid]) throw new ApiError('SEMID_EXISTS', newSemid)
+                delete db.sheets[s.semid]
+                addStatus(s, `was ${s.semid}`)
+                s.semid = newSemid
+                s.programInformation.KTN = newSemid
+                db.sheets[newSemid] = s
+                semid = newSemid
+            }
         }
         save(db)
         return { success: 'SUCCESS', semid }
@@ -367,7 +356,7 @@ const handlers: Record<string, (params: Params, body: Record<string, unknown>) =
         const db = load()
         const s = editableSheet(db, body.semid)
         if (body.programType !== s.programInformation.ProgramType) throw new ApiError('TYPE_MISMATCH', String(body.programType))
-        const details = { ...(body.details as object), type: body.programType } as ProgramDetails
+        const details = fromDetailsPayload(body as unknown as ProgramDetailsPayload)
         if (details.type === 'Classical') { details.instruments = withIds(db, details.instruments); details.avoidDates = withIds(db, details.avoidDates) }
         if (details.type === 'Cadence' || details.type === 'Engineering') details.runs = withIds(db, details.runs as { ID?: number }[]) as never
         if (details.type === 'Specific') details.targets = withIds(db, details.targets).map((t) => ({ ...t, dates: withIds(db, t.dates) }))

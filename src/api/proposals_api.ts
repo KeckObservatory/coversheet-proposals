@@ -1,8 +1,11 @@
 // Typed wrappers for the Proposals API cover sheet routes. The request and response shapes are
-// the ones specified in README.md section 3; none of the new routes exist on the server yet.
+// the ones specified in README.md section 3. Deployed so far: getSemesterConfiguration,
+// getProgramIDs, startCoverSheet, updateAllocInstitution, getCoverSheet, updateContactInformation,
+// submitCoverSheet, deleteCoverSheet.
 import { config } from '../config.tsx';
 import { del, get, post } from './api_root.tsx';
 import { RawSemesterConfig, toSemesterConfig } from './semester_config.ts';
+import { toCoverSheet } from './cover_sheet.ts';
 import { hstToday, nextSemester } from '../date_utils.tsx';
 
 const URL = config.proposals_api_url
@@ -138,6 +141,7 @@ export interface EngineeringAddition {
     PreviousStatus: string,
 }
 
+// What the step 5 forms edit.
 export interface ClassicalDetails { type: 'Classical', instruments: ClassicalInstrument[], avoidDates: AvoidDate[] }
 export interface CadenceDetails { type: 'Cadence', Twilight: 'Yes' | 'No', twilightInstruments: string[], runs: CadenceRun[] }
 export interface SpecificDetails { type: 'Specific', targets: SpecificTarget[] }
@@ -145,6 +149,52 @@ export interface ToODetails { type: 'ToO', tooHoursPartner: number, tooHoursInst
 export interface EngineeringDetails { type: 'Engineering', runs: EngineeringRun[], addition: EngineeringAddition }
 
 export type ProgramDetails = ClassicalDetails | CadenceDetails | SpecificDetails | ToODetails | EngineeringDetails
+
+// What updateProgramDetails takes, besides semid: {semid, programType, data: ...}.
+// Classical's avoid dates (the DatesToAvoid table) go next to data, not in it, and each
+// instrument's PAX is one string, "P:A:-:X", one entry per moon period.
+export type ClassicalInstrumentPayload = Omit<ClassicalInstrument, 'PAX'> & { PAX: string }
+export type ProgramDetailsPayload =
+    | { programType: 'Classical', data: ClassicalInstrumentPayload[], avoidDates: AvoidDate[] }
+    | { programType: 'Cadence', data: { Twilight: 'Yes' | 'No', twilightInstruments: string[], runs: CadenceRun[] } }
+    | { programType: 'Specific', data: SpecificTarget[] }
+    | { programType: 'ToO', data: { tooHoursPartner: number, tooHoursInstitution: number, tooInstrument: string[] } }
+    | { programType: 'Engineering', data: { runs: EngineeringRun[], addition: EngineeringAddition } }
+
+const PAX_VALUES: readonly string[] = ['-', 'P', 'A', 'X']
+export const paxToString = (pax: PAX[]): string => pax.join(':')
+// Case is ignored; anything other than P, A or X (a blank entry, say) counts as no preference.
+export const paxFromString = (s: string | null | undefined): PAX[] => (s ? s.split(':') : [])
+    .map((v) => v.trim().toUpperCase())
+    .map((v) => (PAX_VALUES.includes(v) ? v as PAX : '-'))
+
+export const toDetailsPayload = (d: ProgramDetails): ProgramDetailsPayload => {
+    switch (d.type) {
+        case 'Classical': return {
+            programType: d.type,
+            data: d.instruments.map((i) => ({ ...i, PAX: paxToString(i.PAX) })),
+            avoidDates: d.avoidDates,
+        }
+        case 'Cadence': return { programType: d.type, data: { Twilight: d.Twilight, twilightInstruments: d.twilightInstruments, runs: d.runs } }
+        case 'Specific': return { programType: d.type, data: d.targets }
+        case 'ToO': return { programType: d.type, data: { tooHoursPartner: d.tooHoursPartner, tooHoursInstitution: d.tooHoursInstitution, tooInstrument: d.tooInstrument } }
+        case 'Engineering': return { programType: d.type, data: { runs: d.runs, addition: d.addition } }
+    }
+}
+
+export const fromDetailsPayload = (p: ProgramDetailsPayload): ProgramDetails => {
+    switch (p.programType) {
+        case 'Classical': return {
+            type: p.programType,
+            instruments: (p.data ?? []).map((i) => ({ ...i, PAX: paxFromString(i.PAX) })),
+            avoidDates: p.avoidDates ?? [],
+        }
+        case 'Cadence': return { type: p.programType, ...p.data }
+        case 'Specific': return { type: p.programType, targets: p.data ?? [] }
+        case 'ToO': return { type: p.programType, ...p.data }
+        case 'Engineering': return { type: p.programType, ...p.data }
+    }
+}
 
 export interface Target {
     ID?: number,
@@ -198,8 +248,9 @@ export const get_semester_config = (semester?: string): Promise<SemesterConfig> 
         .then(toSemesterConfig)
 }
 
-export const get_cover_sheet = (semid: string): Promise<CoverSheet> => {
-    return get(URL + '/getCoverSheet', { semid })
+// `obsid` is the logged in user: permissions the server doesn't send are worked out from it.
+export const get_cover_sheet = (semid: string, obsid: number): Promise<CoverSheet> => {
+    return get<Record<string, unknown>>(URL + '/getCoverSheet', { semid }).then((res) => toCoverSheet(res, obsid))
 }
 
 // All cover sheets the user submitted or is PI of; every semester when `semester` is left out.
@@ -208,9 +259,9 @@ export const get_my_cover_sheets = (obsid: number, semester?: string): Promise<C
         .then((res) => res.programs ?? [])
 }
 
-// allocinst "Engineering" makes an Engineering sheet (E semid).
-export const start_cover_sheet = (semester: string, allocinst: string): Promise<SemidResult> => {
-    return post(URL + '/startCoverSheet', { semester, allocinst })
+// engineering (Keck staff only) gives an E semid and an Engineering program.
+export const start_cover_sheet = (semester: string, allocinst: string, engineering: boolean): Promise<SemidResult> => {
+    return post(URL + '/startCoverSheet', { semester, allocinst, engineering })
 }
 
 export const copy_cover_sheet = (semid: string, semester: string, allocinst?: string): Promise<SemidResult> => {
@@ -219,7 +270,7 @@ export const copy_cover_sheet = (semid: string, semester: string, allocinst?: st
 
 // Returns the new semid when the KTN letter changes.
 export const update_alloc_inst = (semid: string, allocinst: string): Promise<SemidResult> => {
-    return post(URL + '/updateAllocInst', { semid, allocinst })
+    return post(URL + '/updateAllocInstitution', { semid, allocinst })
 }
 
 export const update_contact_information = (semid: string, type: ContactType, contacts: Contact[]): Promise<Success> => {
@@ -231,8 +282,7 @@ export const update_program_information = (semid: string, info: ProgramInformati
 }
 
 export const update_program_details = (semid: string, details: ProgramDetails): Promise<Success & { kpfcc?: boolean }> => {
-    const { type, ...rest } = details
-    return post(URL + '/updateProgramDetails', { semid, programType: type, details: rest })
+    return post(URL + '/updateProgramDetails', { semid, ...toDetailsPayload(details) })
 }
 
 export const update_target_list = (semid: string, targets: Target[]): Promise<Success> => {

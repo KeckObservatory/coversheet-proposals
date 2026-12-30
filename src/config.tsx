@@ -10,7 +10,8 @@ export const config = {
     "mock_api": import.meta.env.VITE_MOCK_API === '1',
     // Routes served by the mock even when mock_api is off, because the server doesn't have them
     // yet. Remove an entry once its route is deployed.
-    "mock_routes": ["GET /api/proposals/getSemesterConfiguration"] as string[],
+    // Only for stateless routes: a cover sheet the mock creates doesn't exist on the server.
+    "mock_routes": [] as string[],
     "timezone": "Pacific/Honolulu",
     "date_format": "YYYY-MM-DD",
     "logo_url": "./img/wmko.jpg",
