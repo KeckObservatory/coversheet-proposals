@@ -188,6 +188,12 @@ const rawCfgFor = (semester: string): RawSemesterConfig => {
 const cfgFor = (semester: string): SemesterConfig => toSemesterConfig(rawCfgFor(semester))
 
 const handlers: Record<string, (params: Params, body: Record<string, unknown>) => unknown> = {
+    // As vm-suappserver returned it, Dec 2026 (locations left out).
+    'GET /api/schedule/getActiveInstruments': () => [
+        ...['HIRESr', 'HIRESb', 'LRIS', 'LRISp', 'MOSFIRE', 'OSIRIS', 'KPF'].map((Instrument) => ({ Instrument, TelNr: 1 })),
+        ...['DEIMOS', 'ESI', 'KCWI', 'NIRC2', 'NIRES', 'NIRSPEC', 'SCALES'].map((Instrument) => ({ Instrument, TelNr: 2 })),
+    ],
+
     'GET /api/schedule/getObserverInfo': (params) => {
         const last = String(params.last ?? '').toLowerCase()
         return OBSERVERS.filter((o) => o.LastName.toLowerCase().startsWith(last))

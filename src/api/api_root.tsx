@@ -117,6 +117,20 @@ export const get_observers_by_last_name = (last: string): Promise<ObserverInfo[]
         .then((rows) => (Array.isArray(rows) ? rows.filter((r) => r.Id) : []))
 }
 
+// schedule/getActiveInstruments: Keck's instruments in service, by base name ("LRIS", "NIRC2"),
+// not the semester config's mode names ("LRIS-ADC", "NIRC2-NGS").
+export interface ActiveInstrument {
+    Instrument: string,
+    TelNr: number, // 1 or 2
+    ScienceLocation?: string,
+    StorageLocation?: string,
+}
+
+export const get_active_instruments = (): Promise<ActiveInstrument[]> => {
+    return get<ActiveInstrument[]>(config.schedule_api_url + '/getActiveInstruments')
+        .then((rows) => (Array.isArray(rows) ? rows : []))
+}
+
 // Semester for an HST date, e.g. "2027A".
 export const get_semester = (date: string): Promise<string> => {
     return get<{ semester: string }>(config.schedule_api_url + '/getSemester', { date }).then((r) => r.semester)

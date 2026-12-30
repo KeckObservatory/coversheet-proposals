@@ -102,6 +102,22 @@ export const instrumentOptions = (cfg: SemesterConfig, type: ProgramType): strin
     return names
 }
 
+// "LRISp-ADC" -> "LRISp", "NIRC2-NGS+NIRSPEC" -> "NIRC2": the name getActiveInstruments uses.
+export const instrumentBase = (instrument: string): string => instrument.split(/[-+]/)[0]
+
+// ToO programs can't use the NIRC2 pupil modes (NIRC2p...), NIRC2 with NIRSPEC, or KPF-CC.
+export const tooExcluded = (instrument: string): boolean => instrument.startsWith('NIRC2p') || instrument.includes('+NIRSPEC') || instrument === KPFCC
+
+// ToO instruments: the semester's Keck instruments whose base name is active, less the excluded
+// modes. `active` is getActiveInstruments' list; without it (the route failed), the semester's k1
+// and k2 instruments are used instead.
+export const tooInstrumentOptions = (cfg: SemesterConfig, active?: string[]): string[] => {
+    const keck = [...(cfg.telescopes.k1 ?? []), ...(cfg.telescopes.k2 ?? [])]
+    return Object.keys(cfg.instruments)
+        .filter((i) => (active ? active.includes(instrumentBase(i)) : keck.includes(i)))
+        .filter((i) => !tooExcluded(i))
+}
+
 export const telescopeOf = (cfg: SemesterConfig, instrument: string): string => {
     return Object.entries(cfg.telescopes).find(([, list]) => list.includes(instrument))?.[0] ?? ''
 }
@@ -250,6 +266,7 @@ export const checkDetails = (details: ProgramDetails, cfg: SemesterConfig): stri
             break
         case 'ToO':
             if (!details.tooInstrument.length) errors.push('Choose at least one instrument')
+            for (const i of details.tooInstrument.filter(tooExcluded)) errors.push(`${i} is not offered for ToO programs; uncheck it`)
             if (details.tooHoursPartner + details.tooHoursInstitution <= 0) errors.push('Request some ToO hours')
             break
         case 'Engineering':

@@ -5,14 +5,19 @@ import FormGroup from '@mui/material/FormGroup';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import { get_active_instruments } from '../../api/api_root.tsx';
 import { ToODetails } from '../../api/proposals_api.ts';
 import { config } from '../../config.tsx';
-import { instrumentOptions, TOO_HOURS } from '../coversheet_utils.ts';
+import { useFetch } from '../../use_fetch.tsx';
+import { tooInstrumentOptions, TOO_HOURS } from '../coversheet_utils.ts';
 import { SectionTitle, SelectField } from '../form_parts.tsx';
 import { FormProps } from './rows.tsx';
 
 export function ToOForm({ cfg, value, onChange, disabled }: FormProps<ToODetails>) {
-    const instruments = instrumentOptions(cfg, 'ToO')
+    const active = useFetch(() => get_active_instruments().then((rows) => rows.map((r) => r.Instrument)), [])
+    const offered = tooInstrumentOptions(cfg, active.data)
+    // Ones already chosen stay listed (and checked) even if no longer offered, so they can be unchecked.
+    const instruments = [...offered, ...value.tooInstrument.filter((i) => !offered.includes(i))]
     return (
         <Box>
             <SectionTitle>ToO proposal information</SectionTitle>

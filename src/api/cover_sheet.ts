@@ -1,14 +1,15 @@
 // Turns the Proposals API's getCoverSheet response into the CoverSheet the forms use.
-// As deployed (Dec 2026) the sheet holds only the ProgramInformation row, named after its table:
-//   {"success": "SUCCESS", "semid": "2027A_K097",
-//    "coversheet": {"ProgramInformation": {"KTN": ..., "Stage": "draft", "SubmitterId": 2204, ...}}}
+// As deployed (Dec 2026) the sheet holds its tables' rows, under the table names:
+//   {"success": "SUCCESS", "semid": "2027A_K091", "coversheet": {"ProgramInformation": {...},
+//    "ContactInformation": [...], "ClassicalInformation": [...], "TargetList": [...]}}
 // Sections are read under their table name or the README's camelCase name; anything missing is
 // derived here: stage, lock reason and permissions from ProgramInformation and the user, and the
 // stepper's "completed" flags from the data. The server still enforces every rule.
 import { getSemester, hstToday } from '../date_utils.tsx';
 import { usesTargetList } from '../coversheet/coversheet_utils.ts';
 import {
-    Contact, CoverSheet, fromDetailsPayload, ProgramDetails, ProgramDetailsPayload, ProgramInformation, Stage, StatusEntry, Target,
+    AvoidDate, ClassicalInstrument, Contact, CoverSheet, fromDetailsPayload, paxFromString, ProgramDetails, ProgramDetailsPayload,
+    ProgramInformation, ProgramType, Stage, StatusEntry, Target,
 } from './proposals_api.ts';
 
 type Raw = Record<string, unknown>
@@ -39,7 +40,7 @@ const toProgramInformation = (row: Raw, semid: string): ProgramInformation => ({
 const contacts = (raw: Raw): { pi: Contact | null, cois: Contact[] } => {
     const pi = section<Contact>(raw, 'pi', 'PI')
     const cois = section<Contact[]>(raw, 'cois', 'COI', 'COIs')
-    const rows = section<(Contact & { Type?: string })[]>(raw, 'ContactInformation', 'contactInformation') ?? []
+    const rows = live(section<(Contact & { Type?: string })[]>(raw, 'ContactInformation', 'contactInformation'))
     return {
         pi: pi ?? rows.find((r) => r.Type === 'PI') ?? null,
         cois: cois ?? rows.filter((r) => r.Type === 'COI'),
@@ -47,6 +48,50 @@ const contacts = (raw: Raw): { pi: Contact | null, cois: Contact[] } => {
 }
 
 const semesterStarted = (semester: string) => getSemester(hstToday()) >= semester
+
+// Table rows carry DelFlag; soft-deleted rows are not part of the sheet.
+const live = <T,>(rows: T[] | undefined): T[] => (rows ?? []).filter((r) => !(r as Raw).DelFlag)
+
+const num = (v: unknown, fallback = 0): number => {
+    const n = typeof v === 'number' ? v : parseFloat(String(v ?? '')) // Total comes as "1.00 nights"
+    return Number.isFinite(n) ? n : fallback
+}
+
+// ClassicalInformation rows (+ DatesToAvoid), as getCoverSheet sends them:
+//   {"ID": 16449, "Instrument": "KCWI", "Portion": 1.0, "Blocks": 1, "Total": "1", "PAX": "P:-:A:X:...",
+//    "Type": "proposed", "KTN": ..., "DelFlag": 0, "ModificationTime": ...}
+// Only the form's columns are kept, so the extra ones aren't sent back on save. Rows whose Type is
+// not "proposed" (TAC allocations, if they ever appear here) are left out.
+const classicalFromTables = (raw: Raw): ProgramDetails | null => {
+    const rows = live(section<Raw[]>(raw, 'ClassicalInformation'))
+        .filter((r) => r.Type === undefined || r.Type === null || r.Type === 'proposed')
+    const dates = live(section<Raw[]>(raw, 'DatesToAvoid'))
+    if (!rows.length && !dates.length) return null
+    const instruments: ClassicalInstrument[] = rows.map((r) => {
+        const Portion = num(r.Portion)
+        const Blocks = num(r.Blocks)
+        return {
+            ID: r.ID as number | undefined,
+            Instrument: String(r.Instrument ?? ''),
+            Portion,
+            Blocks,
+            Total: num(r.Total, Portion * Blocks),
+            PAX: paxFromString(r.PAX as string),
+        }
+    })
+    const avoidDates: AvoidDate[] = dates.map((d) => ({
+        ID: d.ID as number | undefined,
+        AvoidStartDate: String(d.AvoidStartDate ?? ''),
+        AvoidEndDate: String(d.AvoidEndDate ?? ''),
+    }))
+    return { type: 'Classical', instruments, avoidDates }
+}
+
+// Details sent as table rows, by program type. Only Classical's tables have been seen so far.
+const detailsFromTables = (raw: Raw, type: ProgramType | null): ProgramDetails | null => {
+    if (type === 'Classical') return classicalFromTables(raw)
+    return null
+}
 
 // `response` is the whole getCoverSheet body; `obsid` is the logged in user.
 export const toCoverSheet = (response: Raw, obsid: number): CoverSheet => {
@@ -58,8 +103,10 @@ export const toCoverSheet = (response: Raw, obsid: number): CoverSheet => {
     const { pi, cois } = contacts(raw)
     // Either the forms' shape ({type, ...}) or updateProgramDetails' ({programType, data}).
     const rawDetails = section<ProgramDetails | ProgramDetailsPayload>(raw, 'programDetails', 'ProgramDetails')
-    const programDetails = !rawDetails ? null : 'data' in rawDetails ? fromDetailsPayload(rawDetails) : rawDetails as ProgramDetails
-    const targets = section<Target[]>(raw, 'targets', 'TargetList') ?? []
+    const programDetails = rawDetails
+        ? ('data' in rawDetails ? fromDetailsPayload(rawDetails) : rawDetails as ProgramDetails)
+        : detailsFromTables(raw, programInformation.ProgramType)
+    const targets = live(section<Target[]>(raw, 'targets', 'TargetList'))
     const history = section<StatusEntry[]>(raw, 'history', 'Status') ?? []
     const stage = (section<Stage>(raw, 'stage') ?? infoRow.Stage ?? 'draft') as Stage
 
